@@ -1,5 +1,12 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import "./practice-room.css";
+import "./library.css";
+import "./chord-workspace.css";
+import "./editor-workspace.css";
+import "./practice-segments.css";
+import "./performance-loop.css";
+import "./count-in.css";
 export const metadata: Metadata = {
   title: "弦间 · 个人吉他练习室",
   description: "收藏一份曲谱，留下一段练习。你的私人吉他练习室。",

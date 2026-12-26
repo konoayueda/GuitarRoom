@@ -1,0 +1,206 @@
+/* In loop mode even a point at the very end of the last sheet must be able
+   to reach the reading line. No spacer is rendered for ordinary playback. */
+.performance-scroll[data-loop-space="true"]::after {
+  content: "";
+  display: block;
+  height: 100%;
+  pointer-events: none;
+}
+.performance-reader .performance-header {
+  padding: 6px 18px;
+  gap: 10px;
+  min-height: 52px;
+}
+.performance-reader .performance-title [data-slot="dialog-title"] { font-size: 18px; }
+.performance-reader .performance-title [data-slot="dialog-description"] { display: none; }
+.performance-reader .performance-settings {
+  position: static;
+  padding: 6px 18px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #f1ede3;
+}
+.performance-reader .performance-settings .room-choice {
+  height: 36px;
+  font-size: 13px;
+  min-width: 88px;
+}
+.performance-reader .performance-status, .performance-reader .performance-status span,
+.performance-reader .performance-speed > span, .performance-reader .performance-wake,
+.performance-reader .performance-page-count, .performance-reader .icon-button {
+  color: #696358;
+  font-size: 12px;
+}
+.performance-reader .performance-wake { min-width: 0; }
+.performance-reader .performance-wake > svg { flex: none; }
+.performance-reader .performance-transport { padding: 8px 18px max(8px, env(safe-area-inset-bottom)); }
+.performance-reader .performance-status { margin-top: 4px; overflow-wrap: anywhere; }
+.performance-reader .performance-status > span:last-child { flex-shrink: 0; }
+.performance-reader .performance-speed-slider { height: 32px; }
+.performance-loop-tools {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  padding-left: 12px;
+  border-left: 1px solid #d5cdbf;
+}
+.performance-loop-tools > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  gap: 5px;
+  min-height: 36px;
+  min-width: 36px;
+  padding: 0 8px;
+  font-size: 13px;
+  color: #554d3f;
+  border-radius: 7px;
+  border: 1px solid #dcd5c8;
+  background: #fffefb;
+}
+.performance-loop-tools .performance-point b { font-size: 14px; }
+.performance-loop-tools > button:not(:disabled):hover { border-color: #817261; }
+.performance-loop-tools > button[data-marked="true"] {
+  background: #e2ebdf;
+  border-color: #b4c5ad;
+  color: #354637;
+}
+.performance-loop-tools > button[aria-pressed="true"] {
+  color: #fffdf7;
+  border-color: #344238;
+  background: #344238;
+}
+.performance-marker, .performance-pick {
+  position: absolute;
+  inset-inline: 0;
+  width: 100%;
+}
+.performance-pick {
+  inset-block: 0;
+  cursor: crosshair;
+  background: transparent;
+  touch-action: pan-x pan-y pinch-zoom;
+  outline-offset: -3px;
+}
+.performance-paper:not(:has(.score-canvas[data-ready="true"])) .performance-pick { display: none; }
+.performance-marker {
+  --marker: #32583a;
+  pointer-events: none;
+  height: 2px;
+  background: var(--marker);
+  box-shadow: 0 1px 2px #fff;
+}
+.performance-marker[data-point="B"] { --marker: #a3452e; }
+.performance-marker span {
+  position: sticky;
+  left: 0;
+  display: block;
+  width: 29px;
+  line-height: 24px;
+  text-align: center;
+  background: var(--marker);
+  color: white;
+  font-weight: bold;
+  font-size: 14px;
+}
+.performance-pick-tip {
+  position: absolute;
+  inset: auto 0 10px;
+  margin: auto;
+  width: max-content;
+  max-width: 98%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-left: 14px;
+  border-radius: 8px;
+  background: #344238f2;
+  color: white;
+  font-size: 13px;
+  pointer-events: none;
+}
+.performance-pick-tip button {
+  padding-inline: 12px;
+  min-height: 44px;
+  color: #ffe4b1;
+  text-decoration: underline;
+  pointer-events: auto;
+}
+@media (max-width: 1080px) {
+  .performance-reader .performance-header,
+  .performance-reader .performance-settings { padding-inline: 10px; }
+  .performance-reader .performance-wake { font-size: 11px; }
+  .performance-reader .performance-settings { flex-wrap: wrap; }
+  .performance-loop-tools { margin-left: auto; }
+}
+@media (max-width: 920px) {
+  .performance-reader .performance-wake { flex-basis: 100%; justify-content: start; }
+}
+@media (max-width: 780px) {
+  .performance-reader .performance-header { padding: 2px 5px; gap: 6px; min-height: 46px; }
+  .performance-reader .performance-title { max-width: none; }
+  .performance-reader .performance-title [data-slot="dialog-title"] { font-size: 16px; }
+  .performance-reader .icon-button { width: 44px; min-height: 44px; }
+  .performance-reader .performance-settings {
+    padding: 4px 6px;
+    display: grid;
+    grid-template-columns: auto 1fr 1fr;
+    gap: 4px;
+  }
+  .performance-reader .performance-settings .room-choice {
+    width: 100%;
+    height: 44px;
+    padding: 0 7px;
+    gap: 4px;
+    min-width: 0;
+    font-size: 12px;
+    justify-content: center;
+  }
+  .performance-loop-tools {
+    grid-column: 1 / -1;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    gap: 2px;
+    justify-content: space-between;
+  }
+  .performance-loop-tools > button,
+  .performance-loop-tools .segment-trigger {
+    min-width: 44px;
+    min-height: 44px;
+    padding-inline: 6px;
+  }
+  .performance-reader .performance-wake { grid-column: 1 / -1; }
+  .performance-reader .performance-transport { padding: 4px 8px max(5px, env(safe-area-inset-bottom)); }
+  .performance-reader .performance-main-controls { gap: 2px; }
+  .performance-reader .performance-speed { gap: 8px; }
+  .performance-reader .performance-status { margin-top: 0; }
+  .performance-reader .performance-status > span:last-child { display: none; }
+  .performance-reader .performance-play { padding-inline: 10px; min-width: 110px; }
+}
+@media (max-width: 440px) {
+  .performance-loop-tools .performance-point span { display: none; }
+  .performance-loop-tools .performance-point[data-marked="true"] {
+    box-shadow: inset 0 -3px 0 #4d6a50;
+  }
+}
+@media (max-width: 379px) {
+  .performance-loop-tools .performance-loop-toggle span { display: none; }
+  .performance-loop-tools > button { padding-inline: 4px; gap: 2px; }
+}
+@media (max-height: 550px) and (orientation: landscape) {
+  .performance-reader .performance-header { min-height: 38px; padding: 1px 8px; }
+  .performance-reader .performance-settings { display: flex; flex-wrap: nowrap; gap: 4px; padding: 3px 6px; }
+  .performance-reader .performance-settings .room-choice { width: auto; min-width: 0; padding: 0 4px; }
+  .performance-reader .performance-settings .room-choice,
+  .performance-reader .icon-button,
+  .performance-loop-tools > button, .performance-loop-tools .segment-trigger { min-height: 34px; height: 34px; }
+  .performance-loop-tools .performance-point span { display: none; }
+  .performance-reader .performance-status { display: flex; }
+  .performance-reader .performance-status > span:last-child { display: none; }
+  .performance-reader .performance-transport { padding-block: 3px; }
+  .performance-reader .performance-speed > span:last-child { display: none; }
+}

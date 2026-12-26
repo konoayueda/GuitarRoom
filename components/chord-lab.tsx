@@ -1,11 +1,11 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Play,
   Square,
   Heart,
   Plus,
-  ArrowRight,
+  ArrowLeft,
   Volume2,
   X,
   Bookmark,
@@ -23,12 +23,16 @@ import {
   NOTES,
   midiNotes,
   identify,
-  transition,
   type Chord,
 } from "@/lib/chords";
 import { audioContext, playChord, pluck } from "@/lib/audio";
 import { api, jsonBody, Choice } from "./room-controls";
 import { toast } from "sonner";
+import type { Score } from "@/lib/models";
+import { ChordDiagram, ChordTransition, fretLabel, scoreShapes } from "./chord-transition";
+
+export { ChordDiagram };
+
 type Saved = {
   id: string;
   name: string;
@@ -36,180 +40,103 @@ type Saved = {
   note: string;
   capo: number;
 };
-export function ChordDiagram({
-  frets,
-  fingers = [],
-  small = false,
-}: {
-  frets: number[];
-  fingers?: number[];
-  small?: boolean;
-}) {
-  const pressed = frets.filter((f) => f > 0),
-    base =
-      pressed.length && Math.max(...pressed) > 5 ? Math.min(...pressed) : 1;
-  return (
-    <svg
-      className={small ? "chord-diagram small" : "chord-diagram"}
-      viewBox="0 0 180 200"
-      role="img"
-      aria-label={
-        "六弦到一弦按法：" + frets.map((f) => (f < 0 ? "不弹" : f)).join("，")
-      }
-    >
-      <text x="9" y="63" fontSize="12" fill="#92816c">
-        {base}fr
-      </text>
-      {[0, 1, 2, 3, 4, 5].map((s) => (
-        <g key={s}>
-          <line
-            x1={40 + s * 23}
-            y1="42"
-            x2={40 + s * 23}
-            y2="177"
-            stroke="#b7a58b"
-            strokeWidth={1.6 - s * 0.15}
-          />
-          <text
-            x={40 + s * 23}
-            y="195"
-            textAnchor="middle"
-            fill="#998974"
-            fontSize="10"
-          >
-            {6 - s}
-          </text>
-          {frets[s] <= 0 ? (
-            <text
-              x={40 + s * 23}
-              y="29"
-              textAnchor="middle"
-              fontSize="15"
-              fill="#8e7256"
-            >
-              {frets[s] < 0 ? "×" : "○"}
-            </text>
-          ) : (
-            <g>
-              <circle
-                cx={40 + s * 23}
-                cy={42 + (frets[s] - base + 0.5) * 27}
-                r="9"
-                fill="#b9573d"
-              />
-              <text
-                x={40 + s * 23}
-                y={46 + (frets[s] - base + 0.5) * 27}
-                fill="white"
-                fontSize="9"
-                textAnchor="middle"
-              >
-                {fingers[s] || ""}
-              </text>
-            </g>
-          )}
-        </g>
-      ))}
-      {[0, 1, 2, 3, 4, 5].map((f) => (
-        <line
-          key={f}
-          x1="40"
-          y1={42 + f * 27}
-          x2="155"
-          y2={42 + f * 27}
-          stroke="#b7a58b"
-          strokeWidth={f === 0 && base === 1 ? 4 : 1}
-        />
-      ))}
-    </svg>
-  );
-}
 export default function ChordLab({
+  score,
   onBackToScore,
 }: {
+  score?: Score;
   onBackToScore?: () => void;
 }) {
+  const shapes = useMemo(() => scoreShapes(score?.arrangement), [score?.arrangement]);
+  const [pair, setPair] = useState<[Chord, Chord]>(() => {
+    const first = shapes[0] ?? CHORDS[0];
+    const second = shapes.find((chord) => chord.name !== first.name)
+      ?? shapes[1] ?? CHORDS.find((chord) => chord.name !== first.name)!;
+    return [first, second];
+  });
   const [mode, setMode] = useState("name"),
-    [chosen, setChosen] = useState("C"),
-    [variant, setVariant] = useState(0),
-    [frets, setFrets] = useState<number[]>(CHORDS[0].frets),
-    [capo, setCapo] = useState(0),
+    [shape, setShape] = useState(CHORDS[0]),
+    [frets, setFrets] = useState(CHORDS[0].frets),
+    [capo, setCapo] = useState(score?.capo ?? 0),
     [query, setQuery] = useState(""),
     [saving, setSaving] = useState(false),
     [saveOpen, setSaveOpen] = useState(false),
     [saveName, setSaveName] = useState(""),
     [saveNote, setSaveNote] = useState(""),
     [saved, setSaved] = useState<Saved[]>([]),
-    [from, setFrom] = useState("C"),
-    [to, setTo] = useState("Am"),
+    [savedOpen, setSavedOpen] = useState(false),
+    [savedError, setSavedError] = useState(""),
     [progression, setProgression] = useState<Chord[]>([]),
-    [playing, setPlaying] = useState(false),
+    [loop, setLoop] = useState<"pair" | "progression" | null>(null),
     [current, setCurrent] = useState(-1),
-    [bpm, setBpm] = useState(72);
+    [bpm, setBpm] = useState(String(score?.arrangement?.bpm ?? 72));
   const candidates = identify(frets, capo),
     midis = midiNotes(frets, capo),
-    names = [...new Set(CHORDS.map((c) => c.name))];
-  const variants = CHORDS.filter((c) => c.name === chosen),
-    shape = variants[variant] || variants[0],
-    guide = transition(
-      CHORDS.find((c) => c.name === from)!,
-      CHORDS.find((c) => c.name === to)!,
-    );
+    names = [...new Set(CHORDS.map((c) => c.name))].filter((n) =>
+      n.toLowerCase().includes(query.trim().replaceAll("♯", "#").toLowerCase()),
+    ),
+    variants = CHORDS.filter((c) => c.name === shape.name),
+    sequence = loop === "pair" ? pair : progression,
+    playing = loop === "progression",
+    savedId = "shape-" + frets.join("_") + "-" + capo,
+    favorite = saved.find((s) => s.id === savedId);
+  const lookup = useRef<HTMLElement>(null);
   useEffect(() => {
     void api<Saved[]>("/api/fingerings")
-      .then(setSaved)
-      .catch(() => {});
+      .then((data) => setSaved((old) => [
+        ...old,
+        ...data.filter((s) => !old.some((item) => item.id === s.id)),
+      ]))
+      .catch((error) => setSavedError(error.message));
   }, []);
-  const pace = useRef(bpm);
+  const tempo = Math.max(30, Math.min(240, Number(bpm) || 72));
+  const pace = useRef(tempo);
   useEffect(() => {
-    pace.current = bpm;
-  }, [bpm]);
+    pace.current = tempo;
+  }, [tempo]);
   useEffect(() => {
-    if (!playing || !progression.length) return;
-    let ended = false,
-      timer: ReturnType<typeof setTimeout>,
-      nodes: AudioBufferSourceNode[] = [];
+    if (!loop || !sequence.length) return;
+    let ended = false, timer: ReturnType<typeof setTimeout>;
+    const nodes = new Set<AudioBufferSourceNode>();
     let i = 0;
     const tick = async () => {
       if (ended) return;
       setCurrent(i);
       try {
-        nodes = await playChord(progression[i].frets, capo);
-        if (ended) {
-          nodes.forEach((n) => {
-            try {
-              n.stop();
-            } catch {}
-          });
-          return;
+        const next = await playChord(sequence[i].frets, capo);
+        for (const node of next) {
+          if (ended) node.stop();
+          else {
+            nodes.add(node);
+            node.addEventListener("ended", () => nodes.delete(node), { once: true });
+          }
         }
       } catch {
-        setPlaying(false);
-        toast.error("无法播放声音。");
+        if (!ended) {
+          setLoop(null);
+          toast.error("无法播放声音。");
+        }
         return;
       }
-      i = (i + 1) % progression.length;
+      if (ended) return;
+      i = (i + 1) % sequence.length;
       timer = setTimeout(tick, 240000 / pace.current);
     };
     void tick();
     return () => {
       ended = true;
       clearTimeout(timer);
-      nodes.forEach((n) => {
-        try {
-          n.stop();
-        } catch {}
-      });
+      nodes.forEach((node) => node.stop());
       setCurrent(-1);
     };
-  }, [playing, progression, capo]);
-  function pick(name: string, n = 0) {
-    setChosen(name);
-    setVariant(n);
-    setFrets(CHORDS.filter((c) => c.name === name)[n].frets);
+  }, [loop, sequence, capo]);
+  function pick(chord: Chord) {
+    setShape(chord);
+    setFrets(chord.frets);
   }
   async function audition() {
     try {
+      setLoop(null);
       await playChord(frets, capo);
     } catch {
       toast.error("无法播放声音，请检查浏览器声音设置。");
@@ -221,7 +148,7 @@ export default function ChordLab({
       const s = await api<Saved>("/api/fingerings", {
         method: "POST",
         ...jsonBody({
-          id: "shape-" + frets.join("_") + "-" + capo,
+          id: savedId,
           name: saveName.trim(),
           frets,
           capo,
@@ -237,27 +164,67 @@ export default function ChordLab({
       setSaving(false);
     }
   }
+  const compare = (
+    <ChordTransition
+      shapes={shapes}
+      pair={pair}
+      onPair={(next) => {
+        if (loop === "pair") setLoop(null);
+        setPair(next);
+      }}
+      capo={capo}
+      playing={loop === "pair"}
+      current={current}
+      onLoop={() => setLoop(loop === "pair" ? null : "pair")}
+    />
+  );
   return (
-    <div className="lab-page">
-      <div className="page-heading">
-        <div>
-          <div className="eyebrow">EXPLORE THE FRETBOARD</div>
-          <h1>
-            和弦实验室<span className="title-dot">.</span>
-          </h1>
-          <p>找一个按法，听一种声音，再把它们连起来。</p>
-        </div>
+    <div className="lab-page chord-workspace">
+      <header className="cw-row cw-heading">
+        <h1>和弦实验室</h1>
         {onBackToScore && (
           <button className="button secondary-button" onClick={onBackToScore}>
-            返回曲谱
-            <ArrowRight size={16} />
+            <ArrowLeft size={16} />返回曲谱
           </button>
         )}
-      </div>
-      <div className="lab-main">
-        <section className="lab-board">
-          <Tabs value={mode} onValueChange={setMode}>
-            <TabsList className="lab-tabs">
+        {score && <span className="cw-title" title={score.title}>{score.title}</span>}
+        <div className="cw-row cw-global">
+          <label className="cw-tempo" title="换指对照及和弦进行的循环速度">
+            <input
+              type="number" min={30} max={240} aria-label="和弦进行速度"
+              value={bpm} onChange={(e) => setBpm(e.target.value)}
+              onBlur={() => setBpm(String(Math.round(tempo)))}
+            />
+            BPM
+          </label>
+          <label className="cw-capo">
+            变调夹
+            <Choice
+              label="和弦变调夹"
+              value={String(capo)}
+              onChange={(v) => setCapo(Number(v))}
+              options={Array.from({ length: 13 }, (_, i) => ({
+                value: String(i),
+                label: i === 0 ? "不使用" : i + " 品",
+              }))}
+            />
+          </label>
+          <button className="button secondary-button" onClick={() => setSavedOpen(true)}>
+            <Bookmark size={16} />指型收藏 {saved.length}
+          </button>
+        </div>
+      </header>
+      <div className="cw-layout" data-score={shapes.length > 0}>
+        {shapes.length > 0 && compare}
+        <section className="cw-panel cw-lookup" aria-label="查找和弦" ref={lookup}>
+          <Tabs
+            value={mode}
+            onValueChange={(next) => {
+              if (next === "name") pick(shape);
+              setMode(next);
+            }}
+          >
+            <TabsList className="cw-tabs">
               <TabsTrigger value="name">按名称查指型</TabsTrigger>
               <TabsTrigger value="fret">点指板反查</TabsTrigger>
             </TabsList>
@@ -271,271 +238,180 @@ export default function ChordLab({
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="搜索 C、Am、Fmaj7…"
               />
-              <div className="chord-presets">
-                {names
-                  .filter((n) => n.toLowerCase().includes(query.toLowerCase()))
-                  .map((n) => (
-                    <button
-                      className={chosen === n ? "active" : ""}
-                      key={n}
-                      onClick={() => pick(n)}
-                    >
-                      {n}
-                    </button>
-                  ))}
+              <div className="cw-presets">
+                {names.map((n) => (
+                  <button
+                    aria-pressed={shape.name === n}
+                    key={n}
+                    onClick={() => pick(CHORDS.find((c) => c.name === n)!)}
+                  >
+                    {n}
+                  </button>
+                ))}
               </div>
-              {!names.some((n) =>
-                n.toLowerCase().includes(query.toLowerCase()),
-              ) && (
-                <p className="muted-text">
-                  首版收录常用和弦；也可以切换到指板反查。
-                </p>
+              {!names.length && (
+                <p className="cw-caption">没有匹配的名称，可以切换到指板反查。</p>
               )}
-              <div className="diagram-and-info">
-                <ChordDiagram
-                  frets={frets}
-                  fingers={shape?.frets === frets ? shape.fingers : []}
-                />
-                <div>
-                  <h3>{chosen}</h3>
-                  <p>弦号从左到右为 6 → 1</p>
-                  <p>○ 空弦 · × 不弹 · 圆点数字为手指</p>
-                  <div className="variant-pills">
-                    {variants.map((v, i) => (
+            </>
+          ) : (
+            <>
+              <div className="cw-row">
+                <span className="cw-caption">逐弦点选，横滑查看高品位</span>
+                <button
+                  className="text-button"
+                  onClick={() => setFrets([-1, -1, -1, -1, -1, -1])}
+                >
+                  清空指板
+                </button>
+              </div>
+              <div className="cw-frets" aria-label="六弦指板">
+                {frets.map((fret, s) => (
+                  <div className="cw-string" key={s}>
+                    <strong>{6 - s} 弦 <span>{"EADGBE"[s]}</span></strong>
+                    {Array.from({ length: 26 }, (_, n) => n - 1).map((n) => (
                       <button
-                        key={i}
-                        className={variant === i ? "active" : ""}
-                        onClick={() => pick(chosen, i)}
+                        aria-label={(6 - s) + "弦" +
+                          (n === -1 ? "不弹" : n === 0 ? "空弦" : n + "品")}
+                        aria-pressed={n === fret}
+                        key={n}
+                        onClick={() => setFrets((old) =>
+                          old.map((v, i) => i === s ? n : v),
+                        )}
+                      >
+                        <span>{n === -1 ? "×" : n === 0 ? "○" : n}</span>
+                      </button>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+          <div className="cw-details">
+            <div className="cw-position">
+              {mode === "name" && (
+                <>
+                  <div className="cw-variants">
+                    <strong>{shape.name}</strong>
+                    {variants.length > 1 && variants.map((v, i) => (
+                      <button
+                        key={i} aria-pressed={shape === v}
+                        onClick={() => pick(v)}
                       >
                         按法 {i + 1}
                       </button>
                     ))}
                   </div>
-                </div>
+                  <ChordDiagram frets={frets} fingers={shape.fingers} />
+                </>
+              )}
+              <p className="cw-fret-label">{fretLabel(frets)}</p>
+              <p className="cw-caption">6 弦至 1 弦 · 品位相对变调夹</p>
+              <p className="cw-caption">○ 空弦 · × 不弹{mode === "name" && " · 点内为指号"}</p>
+            </div>
+            <aside className="cw-result">
+              <span className="cw-caption">当前发声</span>
+              <h2>
+                {candidates[0]?.name ||
+                  (midis.length === 1 ? NOTES[midis[0] % 12] : "—")}
+              </h2>
+              <p>
+                {candidates[0]?.label ||
+                  (midis.length ? "暂未匹配到常见和弦" : "选择指型开始探索")}
+              </p>
+              <div className="cw-tones">
+                {[...new Set(midis.map((n) => n % 12))].map((n) => (
+                  <button
+                    key={n}
+                    aria-label={"试听" + NOTES[n]}
+                    onClick={async () => {
+                      try {
+                        setLoop(null);
+                        await audioContext().resume();
+                        pluck(midis.find((m) => m % 12 === n)!);
+                      } catch {
+                        toast.error("无法播放声音");
+                      }
+                    }}
+                  >
+                    {NOTES[n]}
+                  </button>
+                ))}
               </div>
-            </>
-          ) : (
-            <>
-              <p className="fret-caption">逐弦选择品位，或设为空弦 / 不弹。</p>
-              <div className="fret-scroll">
-                <div className="fretboard">
-                  {frets.map((f, s) => (
-                    <div className="fret-row" key={s}>
-                      <span>
-                        {6 - s} 弦{" "}
-                        <small>{["E", "A", "D", "G", "B", "E"][s]}</small>
-                      </span>
-                      {Array.from({ length: 14 }, (_, n) => n - 1).map((n) => (
-                        <button
-                          aria-label={
-                            6 -
-                            s +
-                            "弦" +
-                            (n === -1 ? "不弹" : n === 0 ? "空弦" : n + "品")
-                          }
-                          aria-pressed={n === f}
-                          className={n === f ? "active" : ""}
-                          key={n}
-                          onClick={() =>
-                            setFrets((old) =>
-                              old.map((v, i) => (i === s ? n : v)),
-                            )
-                          }
-                        >
-                          {n === -1 ? "×" : n === 0 ? "○" : n}
-                        </button>
-                      ))}
-                    </div>
-                  ))}
-                </div>
-              </div>
+              <span className="cw-caption">点击音名，听组成音</span>
               <button
-                className="text-button"
-                onClick={() => setFrets([-1, -1, -1, -1, -1, -1])}
+                className="button primary full-width"
+                disabled={!midis.length}
+                onClick={audition}
               >
-                清空指板
+                <Volume2 size={17} />
+                试听和弦
               </button>
-            </>
-          )}
-          <div className="lab-settings">
-            <label>
-              变调夹
-              <Choice
-                label="和弦变调夹"
-                value={String(capo)}
-                onChange={(v) => setCapo(Number(v))}
-                options={Array.from({ length: 13 }, (_, i) => ({
-                  value: String(i),
-                  label: i === 0 ? "不使用" : i + " 品",
-                }))}
-              />
-            </label>
-            <span>品位相对变调夹计算</span>
-          </div>
-        </section>
-        <aside className="chord-result">
-          <span className="eyebrow">当前发声</span>
-          <h2>
-            {candidates[0]?.name ||
-              (midis.length === 1 ? NOTES[midis[0] % 12] : "—")}
-          </h2>
-          <p>
-            {candidates[0]?.label ||
-              (midis.length ? "暂未匹配到常见和弦" : "选择指型开始探索")}
-          </p>
-          <div className="note-chips">
-            {[...new Set(midis.map((n) => n % 12))].map((n) => (
               <button
-                key={n}
-                aria-label={"试听" + NOTES[n]}
-                onClick={async () => {
-                  try {
-                    await audioContext().resume();
-                    pluck(midis.find((m) => m % 12 === n)!);
-                  } catch {
-                    toast.error("无法播放声音");
-                  }
+                className="button secondary-button full-width"
+                disabled={!midis.length}
+                onClick={() => {
+                  setSaveName(favorite?.name ?? candidates[0]?.name ?? "");
+                  setSaveNote(favorite?.note ?? "");
+                  setSaveOpen(true);
                 }}
               >
-                {NOTES[n]}
+                <Heart size={16} />
+                {favorite ? "编辑已收藏按法" : "收藏这个按法"}
               </button>
-            ))}
+              {candidates.length > 1 && (
+                <div className="cw-caption">
+                  同音组也称{" "}
+                  {candidates
+                    .slice(1)
+                    .map((c) => c.name)
+                    .join("、")}
+                </div>
+              )}
+              <button
+                className="text-button"
+                disabled={!midis.length || progression.length >= 8}
+                onClick={() =>
+                  setProgression((p) => [
+                    ...p,
+                    {
+                      name: candidates[0]?.name ?? favorite?.name ?? "自选",
+                      frets: [...frets],
+                      fingers: [],
+                    },
+                  ])
+                }
+              >
+                <Plus size={15} />
+                加入练习进行
+              </button>
+            </aside>
           </div>
-          <span className="notes-help">点击音名，听组成音</span>
-          <button
-            className="button primary full-width"
-            disabled={!midis.length}
-            onClick={audition}
-          >
-            <Volume2 size={17} />
-            试听和弦
-          </button>
-          <button
-            className="button secondary-button full-width"
-            disabled={!candidates.length}
-            onClick={() => {
-              setSaveName(candidates[0]?.name || chosen);
-              setSaveNote("");
-              setSaveOpen(true);
-            }}
-          >
-            <Heart size={16} />
-            收藏这个按法
-          </button>
-          {candidates.length > 1 && (
-            <div className="other-names">
-              同音组还可以叫：
-              {candidates
-                .slice(1)
-                .map((c) => c.name)
-                .join("、")}
-            </div>
-          )}
-          <button
-            className="text-button"
-            disabled={!candidates.length || progression.length >= 8}
-            onClick={() =>
-              setProgression((p) => [
-                ...p,
-                {
-                  name: candidates[0]?.name || chosen,
-                  frets: [...frets],
-                  fingers: [],
-                },
-              ])
-            }
-          >
-            <Plus size={15} />
-            加入练习进行
-          </button>
-        </aside>
+        </section>
+        {!shapes.length && compare}
       </div>
-      <section className="transition-panel">
-        <div>
-          <div className="eyebrow">ONE CHANGE AT A TIME</div>
-          <h2>下一步，怎么换？</h2>
-          <p>对照两种常用指法，先找到可以保留的位置。</p>
-        </div>
-        <div className="transition-pickers">
-          <Choice
-            label="起始和弦"
-            value={from}
-            onChange={setFrom}
-            options={names.map((n) => ({ value: n, label: n }))}
-          />
-          <ArrowRight size={18} />
-          <Choice
-            label="目标和弦"
-            value={to}
-            onChange={setTo}
-            options={names.map((n) => ({ value: n, label: n }))}
-          />
-        </div>
-        <div className="transition-detail">
-          <div className="mini-chord">
-            <strong>{from}</strong>
-            <ChordDiagram
-              frets={CHORDS.find((c) => c.name === from)!.frets}
-              fingers={CHORDS.find((c) => c.name === from)!.fingers}
-              small
-            />
-          </div>
-          <ArrowRight size={20} />
-          <div className="mini-chord">
-            <strong>{to}</strong>
-            <ChordDiagram
-              frets={CHORDS.find((c) => c.name === to)!.frets}
-              fingers={CHORDS.find((c) => c.name === to)!.fingers}
-              small
-            />
-          </div>
-          <div className="transition-instructions">
-            <span className="guide-label">可以保留</span>
-            <p>
-              {guide.held.length
-                ? guide.held
-                    .map(
-                      (h) =>
-                        ["", "食指", "中指", "无名指", "小指"][h.finger] +
-                        "：" +
-                        h.string +
-                        " 弦 " +
-                        h.fret +
-                        " 品",
-                    )
-                    .join("；")
-                : "这两个指型没有保持同一指法的位置。"}
-            </p>
-            <span className="guide-label">需要准备</span>
-            <p>
-              {guide.moving.length
-                ? guide.moving
-                    .map((f) => ["", "食指", "中指", "无名指", "小指"][f])
-                    .join("、") + "移向目标指型。"
-                : "手指已在目标位置，留意发声与闷音。"}{" "}
-              实际落指时机还要结合下一拍的拨弦顺序。
-            </p>
-            <small>
-              当前为手动指型对照；根据曲谱自动安排落指顺序将在后续加入。
-            </small>
-          </div>
-        </div>
-      </section>
-      <section className="progression-panel">
-        <div className="section-heading">
+      <section className="cw-panel cw-practice">
+        <div className="cw-row">
           <h2>我的和弦进行</h2>
-          <span>最多 8 个和弦 · 每个和弦 4 拍</span>
+          <span className="cw-caption">{progression.length} / 8 个和弦 · 每个 4 拍</span>
+          <button
+            className="button primary"
+            disabled={!progression.length}
+            onClick={() => setLoop(playing ? null : "progression")}
+          >
+            {playing ? <Square size={15} /> : <Play size={15} />}
+            {playing ? "停止循环" : "循环试听"}
+          </button>
         </div>
-        <div className="progression-slots">
+        <div className="cw-slots">
           {progression.length ? (
             progression.map((ch, i) => (
-              <div key={i} className={current === i ? "playing" : ""}>
+              <div key={i} className={playing && current === i ? "playing" : ""}>
                 <span>{String(i + 1).padStart(2, "0")}</span>
-                <strong>{ch.name}</strong>
+                <strong>{identify(ch.frets, capo)[0]?.name ?? ch.name}</strong>
                 <button
                   aria-label={"移除进行中的第" + (i + 1) + "个和弦"}
                   onClick={() => {
-                    setPlaying(false);
+                    if (playing) setLoop(null);
                     setProgression((p) => p.filter((_, n) => n !== i));
                   }}
                 >
@@ -544,67 +420,46 @@ export default function ChordLab({
               </div>
             ))
           ) : (
-            <p className="muted-text">
+            <p className="cw-caption">
               在上方找到喜欢的和弦，点击「加入练习进行」。
             </p>
           )}
         </div>
-        <div className="progression-controls">
-          <label>
-            速度
-            <input
-              type="number"
-              min={30}
-              max={240}
-              aria-label="和弦进行速度"
-              value={bpm}
-              onChange={(e) =>
-                setBpm(
-                  Math.max(30, Math.min(240, Number(e.target.value) || 72)),
-                )
-              }
-            />
-            BPM
-          </label>
-          <button
-            className="button primary"
-            disabled={!progression.length}
-            onClick={() => setPlaying((p) => !p)}
-          >
-            {playing ? <Square size={15} /> : <Play size={15} />}{" "}
-            {playing ? "停止循环" : "循环试听"}
-          </button>
-        </div>
       </section>
-      {saved.length > 0 && (
-        <section className="saved-shapes">
-          <h2>
-            <Bookmark size={18} />
-            我的指型收藏
-          </h2>
-          <div>
+      <Dialog open={savedOpen} onOpenChange={setSavedOpen}>
+        <DialogContent className="cw-saved">
+          <DialogHeader>
+            <DialogTitle>我的指型收藏</DialogTitle>
+            <DialogDescription>
+              {saved.length ? "选择一个按法，在指板上继续试弹。" : "试弹后点击「收藏这个按法」，即可在这里找到它。"}
+            </DialogDescription>
+          </DialogHeader>
+          {savedError && <p className="form-error" role="alert">{savedError}</p>}
+          <div className="cw-saved-list">
             {saved.map((s) => (
               <button
                 key={s.id}
                 onClick={() => {
+                  setLoop(null);
                   setMode("fret");
                   setFrets(s.frets);
                   setCapo(s.capo);
-                  window.scrollTo({ top: 0, behavior: "smooth" });
+                  setSavedOpen(false);
+                  lookup.current?.scrollIntoView({ block: "nearest" });
                 }}
               >
                 <strong>{s.name}</strong>
-                <span>{s.frets.map((f) => (f < 0 ? "×" : f)).join(" · ")}</span>
-                <small>{s.note || "Capo " + s.capo}</small>
+                <span>{fretLabel(s.frets)} · Capo {s.capo}</span>
+                {s.note && <small>{s.note}</small>}
               </button>
             ))}
           </div>
-        </section>
-      )}
+        </DialogContent>
+      </Dialog>
       <Dialog open={saveOpen} onOpenChange={setSaveOpen}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>收藏这个按法</DialogTitle>
+            <DialogTitle>{favorite ? "编辑已收藏按法" : "收藏这个按法"}</DialogTitle>
             <DialogDescription>
               保留具体品位和变调夹位置，再写一句自己的备注。
             </DialogDescription>

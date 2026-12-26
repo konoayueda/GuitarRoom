@@ -121,6 +121,8 @@ export default function ImportDialog({
       setFiles([]);
       setTitle("");
       setArtist("");
+      setKey("C");
+      setCapo(0);
       setTags("");
       toast.success(`已导入 ${score.pages.length} 页曲谱`, {
         description:

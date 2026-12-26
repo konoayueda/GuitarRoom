@@ -67,9 +67,16 @@ import {
   statusLabels,
 } from "@/lib/models";
 import { toast } from "sonner";
+import type { NoteEditor } from "@/hooks/use-note-drafts";
+import { readPracticePosition, rememberPractice, segmentPosition } from "@/lib/practice-position";
+import type { PracticeSegment, SaveSegments } from "@/lib/practice-segments";
 type Patch = (id: string, patch: ScorePatch) => Promise<Score>;
 export default function Reader({
   score,
+  visible,
+  resume = false,
+  onSaveSegments,
+  notes,
   onPatch,
   onBack,
   onLab,
@@ -81,6 +88,10 @@ export default function Reader({
   onRecognitionDraft,
 }: {
   score: Score;
+  visible: boolean;
+  resume?: boolean | PracticeSegment;
+  onSaveSegments: SaveSegments;
+  notes: NoteEditor;
   onPatch: Patch;
   onBack: () => void;
   onLab: () => void;
@@ -98,7 +109,17 @@ export default function Reader({
   ) => void;
 }) {
   const metronome = useMetronome();
-  const [mode, setMode] = useState("score");
+  const [previous] = useState(() => typeof resume === "object"
+    ? segmentPosition(score, resume)
+    : resume ? readPracticePosition(score) : undefined);
+  const [performanceResume, setPerformanceResume] = useState(previous);
+  const [mode, setMode] = useState<string>(previous?.mode ?? "score");
+  const [panel, setPanel] = useState(() => {
+    try {
+      const saved = localStorage.getItem("xianjian:practice-panel");
+      return saved === null ? window.innerWidth >= 1440 : saved === "open";
+    } catch { return false; }
+  });
   const [readerMenuOpen, setReaderMenuOpen] = useState(false);
   const [narrow, setNarrow] = useState(false),
     [toolsOpen, setToolsOpen] = useState(false);
@@ -110,7 +131,8 @@ export default function Reader({
     return () => mq.removeEventListener("change", sync);
   }, []);
   const [index, setIndex] = useState(
-      Math.min(score.lastPage, score.pages.length - 1),
+      previous?.pageId ? Math.max(0, score.pages.findIndex(p => p.id === previous.pageId))
+        : Math.min(score.lastPage, score.pages.length - 1),
     ),
     [zoom, setZoom] = useState("100"),
     [focus, setFocus] = useState(false),
@@ -119,16 +141,9 @@ export default function Reader({
     [draft, setDraft] = useState<Annotation | null>(null),
     [editing, setEditing] = useState(false),
     [meta, setMeta] = useState(score),
-    [note, setNote] = useState(score.note),
     [saving, setSaving] = useState(false),
-    [performing, setPerforming] = useState(false),
+    [performing, setPerforming] = useState(!!previous?.performance),
     [ready, setReady] = useState(false);
-  const previousNote = useRef(score.note);
-  useEffect(() => {
-    const previous = previousNote.current;
-    setNote((draft) => (draft === previous ? score.note : draft));
-    previousNote.current = score.note;
-  }, [score.note]);
   const scroll = useRef<HTMLDivElement>(null),
     start = useRef<{ x: number; y: number } | null>(null),
     [selection, setSelection] = useState<{
@@ -138,6 +153,17 @@ export default function Reader({
       h: number;
     } | null>(null);
   const page = score.pages[index] || score.pages[0];
+  const drawer = narrow || mode !== "score" || focus;
+  const panelVisible = !drawer && panel;
+  function openLab() {
+    metronome.stop();
+    setToolsOpen(false);
+    onLab();
+  }
+  useEffect(() => {
+    if (mode === "score" && metronome.running)
+      rememberPractice(score, { mode: "score", pageId: page.id });
+  }, [metronome.running, mode, page.id, score]);
   const annotations = score.annotations.filter((a) => a.pageId === page.id);
   const canvasRef = useRef<ScoreCanvasHandle>(null);
   const editorRef = useRef<ArrangementEditorHandle>(null);
@@ -301,7 +327,7 @@ export default function Reader({
     [persist, score.pages.length, index],
   );
   useEffect(() => {
-    if (mode !== "score") return;
+    if (!visible || mode !== "score" || performing) return;
     const key = (e: KeyboardEvent) => {
       if (
         e.defaultPrevented ||
@@ -326,7 +352,7 @@ export default function Reader({
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [index, navigate, mode]);
+  }, [index, navigate, mode, visible, performing]);
   function coords(e: React.PointerEvent<HTMLDivElement>) {
     const r = e.currentTarget.getBoundingClientRect();
     return {
@@ -450,26 +476,48 @@ export default function Reader({
           <p className="muted-text">圈出一处难点，记下适合自己的换指方法。</p>
         )}
         <h3 className="note-heading">练习笔记</h3>
+        {notes.recovered && (
+          <details className="note-recovery">
+            <summary>发现本机草稿，查看并恢复</summary>
+            <p>{notes.recovered.text || "（清空笔记）"}</p>
+            <button type="button" onClick={notes.recover}>恢复草稿</button>
+            <button type="button" onClick={notes.dismiss}>舍弃这份草稿</button>
+          </details>
+        )}
+        {notes.conflict && (
+          <div className="note-recovery" role="alert">
+            已保存的笔记有更新，保存草稿将替换以下内容
+            <p>{score.note || "（空笔记）"}</p>
+          </div>
+        )}
         <textarea
           aria-label="练习笔记"
-          value={note}
+          value={notes.text}
           maxLength={4000}
-          onChange={(e) => setNote(e.target.value)}
+          onChange={(e) => notes.change(e.target.value)}
           placeholder="今天练到哪里？下次留意什么？"
         />
+        {notes.dirty && (
+          <div className="note-status">
+            <span role="status">{notes.cached ? "草稿已暂存至本浏览器" : "仅在当前窗口暂存"}</span>
+            <button disabled={notes.saving} onClick={notes.discard}>撤销草稿</button>
+          </div>
+        )}
         <button
           className="button secondary-button full-width"
-          disabled={note === score.note}
-          onClick={() =>
-            void persist({ note })
-              .then(() => toast.success("笔记已保存"))
-              .catch(() => {})
-          }
+          disabled={!notes.dirty || notes.saving}
+          onClick={() => void notes.save((id, expected, note) =>
+            onPatch(id, current => {
+              if (current.note !== expected)
+                throw new Error("已保存的笔记有更新，请核对后再保存。");
+              return { note };
+            })
+          )}
         >
           <Check size={15} />
-          保存笔记
+          {notes.saving ? "保存笔记中…" : notes.conflict ? "用草稿替换已存笔记" : "保存笔记"}
         </button>
-        <button className="lab-link" onClick={onLab}>
+        <button className="lab-link" onClick={openLab}>
           <Music2 size={16} />
           打开和弦实验室
           <ChevronRight size={15} />
@@ -478,12 +526,14 @@ export default function Reader({
     </>
   );
   return (
-    <section className={"reader " + (focus ? "reader-focus" : "")}>
+    <section hidden={!visible} className={"reader practice-room " + (focus ? "reader-focus" : "")}>
+      <div className="room-strip">
       <div className="reader-header">
         <button
           className="icon-button"
           onClick={onBack}
           aria-label="返回曲谱库"
+          title="返回曲谱库"
         >
           <ArrowLeft size={20} />
         </button>
@@ -493,56 +543,6 @@ export default function Reader({
             {score.artist || "我的曲谱"} · {score.key} 调 · Capo {score.capo}
           </p>
         </div>
-        <button
-          className={"icon-button " + (score.favorite ? "hearted" : "")}
-          aria-label={score.favorite ? "取消收藏" : "收藏曲谱"}
-          aria-pressed={score.favorite}
-          onClick={() =>
-            void persist({ favorite: !score.favorite }).catch(() => {})
-          }
-        >
-          <Heart size={19} fill={score.favorite ? "currentColor" : "none"} />
-        </button>
-        <button
-          className="icon-button"
-          aria-label="编辑曲谱信息"
-          onClick={() => {
-            setMeta(score);
-            setEditing(true);
-          }}
-        >
-          <Settings2 size={19} />
-        </button>
-        <button
-          className="icon-button reader-delete"
-          aria-label="删除当前曲谱"
-          onClick={onDelete}
-        >
-          <Trash2 size={18} />
-        </button>
-        {narrow && (
-          <button
-            className="icon-button"
-            aria-label="练习笔记与节拍器"
-            onClick={() => setToolsOpen(true)}
-          >
-            <NotebookPen size={19} />
-          </button>
-        )}
-        <button
-          className="icon-button"
-          aria-label="导出这份曲谱"
-          onClick={() => onExport(score)}
-        >
-          <Download size={19} />
-        </button>
-        <button
-          className="icon-button"
-          aria-label={focus ? "退出专注模式" : "专注模式"}
-          onClick={() => setFocus((v) => !v)}
-        >
-          {focus ? <Minimize2 size={19} /> : <Maximize2 size={19} />}
-        </button>
       </div>
       <div className="reader-modebar">
         <Tabs
@@ -555,11 +555,11 @@ export default function Reader({
             setMode(v);
           }}
         >
-          <TabsList variant="line">
-            <TabsTrigger value="score">原谱阅读</TabsTrigger>
-            <TabsTrigger value="read">编排阅读</TabsTrigger>
+          <TabsList aria-label="工作模式">
+            <TabsTrigger value="score" title="查看导入的图片或 PDF">原谱</TabsTrigger>
+            <TabsTrigger value="read" title="阅读编排并试听">跟练</TabsTrigger>
             <TabsTrigger value="arrange">
-              编排编辑
+              写谱
               {arrangementDraft ? (
                 <i className="draft-dot" />
               ) : score.arrangement ? (
@@ -572,15 +572,61 @@ export default function Reader({
             </TabsTrigger>
           </TabsList>
         </Tabs>
-        <span>
-          {mode === "arrange"
-            ? "点选谱面，编辑并保存编排"
-            : mode === "read"
-              ? "完整谱面，专心练习"
-              : "上传的图片 / PDF · 阅读与批注"}
-        </span>
       </div>
-      <div className={"reader-body " + (mode !== "score" ? "arranging" : "")}>
+      <div className="practice-actions">
+        <button
+          className="icon-button room-export"
+          aria-label="导出这份曲谱"
+          title="分享曲谱或导出个人备份"
+          onClick={() => onExport(score)}
+        >
+          <Download size={18} />
+        </button>
+        <button className="icon-button room-focus" aria-label={focus ? "退出专注模式" : "专注模式"}
+          title={focus ? "退出专注模式" : "专注模式"} onClick={() => setFocus(v => !v)}>
+          {focus ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
+        </button>
+        <button
+          className="room-panel-toggle"
+          aria-label="练习笔记与节拍器"
+          aria-expanded={drawer ? toolsOpen : panelVisible}
+          title="练习笔记与节拍器"
+          onClick={() => {
+            if (drawer) setToolsOpen(true);
+            else {
+              setPanel(!panel);
+              try { localStorage.setItem("xianjian:practice-panel", panel ? "closed" : "open"); }
+              catch { /* Session only */ }
+            }
+          }}
+        >
+          <NotebookPen size={17} />
+          <span>练习笔记</span>
+          {(notes.dirty || notes.recovered || metronome.running) && <i className="draft-dot" />}
+        </button>
+        {visible && <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button className="icon-button" aria-label="曲谱选项" title="曲谱选项"><MoreHorizontal size={19} /></button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="reader-tools-menu">
+            <DropdownMenuItem onSelect={() => void persist({ favorite: !score.favorite }).catch(() => {})}>
+              <Heart fill={score.favorite ? "currentColor" : "none"} />{score.favorite ? "取消收藏" : "收藏曲谱"}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => { setMeta(score); setEditing(true); }}>
+              <Settings2 />编辑曲谱信息
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => onExport(score)}><Download />导出这份曲谱</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setFocus(v => !v)}>
+              {focus ? <Minimize2 /> : <Maximize2 />}{focus ? "退出专注模式" : "专注模式"}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={openLab}><Music2 />打开和弦实验室</DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem className="text-destructive" onSelect={onDelete}><Trash2 />删除当前曲谱</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>}
+      </div>
+      </div>
+      <div className={"reader-body " + (mode !== "score" ? "arranging" : panelVisible ? "with-panel" : "without-panel")}>
         <div className="reader-workspace">
           <div className="original-score-workspace">
             <div
@@ -594,9 +640,18 @@ export default function Reader({
                 onNavigate={navigate}
                 canvasRef={canvasRef}
                 ready={ready}
-                active={mode === "score" && !performing}
+                active={visible && mode === "score" && !performing}
               />
               <div className="reader-tool-actions">
+                <button
+                  className={"button direct-recognition " + (cropMode ? "primary" : "secondary-button")}
+                  aria-pressed={cropMode}
+                  disabled={!ready}
+                  onClick={() => cropMode ? setCropMode(false) : openRecognition()}
+                >
+                  <ScanLine size={15} />
+                  {cropMode ? "取消框选" : recognitionDraft ? "继续校对" : "框选识别"}
+                </button>
                 <button
                   className={
                     "button " + (marking ? "primary" : "secondary-button")
@@ -847,8 +902,11 @@ export default function Reader({
         <div className="arrangement-reading-mount" hidden={mode !== "read"}>
           <ArrangementReader
             score={score}
+            onSaveSegments={onSaveSegments}
+            resume={previous}
+            onRecognize={openRecognition}
             draft={arrangementDraft}
-            active={mode === "read"}
+            active={visible && mode === "read"}
             stopPlayback={metronome.running}
             onEdit={() => setMode("arrange")}
             onPlay={() => {
@@ -865,7 +923,7 @@ export default function Reader({
             score={score}
             draft={arrangementDraft}
             onDraft={onArrangementDraft}
-            active={mode === "arrange"}
+            active={visible && mode === "arrange"}
             currentPageId={page.id}
             onPlay={() => {
               metronome.stop();
@@ -889,7 +947,7 @@ export default function Reader({
             }}
           />
         </div>
-        {narrow ? (
+        {!visible ? null : drawer ? (
           <Sheet open={toolsOpen} onOpenChange={setToolsOpen}>
             <SheetContent className="mobile-practice-sheet">
               <SheetHeader>
@@ -901,15 +959,18 @@ export default function Reader({
               <div className="mobile-aside-content">{asideContent}</div>
             </SheetContent>
           </Sheet>
-        ) : (
+        ) : panelVisible ? (
           <aside className="reader-aside">{asideContent}</aside>
-        )}
+        ) : null}
       </div>
       {performing && (
         <PerformanceReader
           score={score}
+          onSaveSegments={onSaveSegments}
+          resume={performanceResume}
           initialPage={index}
           onClose={(pageIndex) => {
+            setPerformanceResume(undefined);
             setPerforming(false);
             navigate(pageIndex);
           }}

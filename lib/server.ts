@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { headers } from "next/headers";
 import { z } from "zod";
 import { arrangementSchema } from "./arrangement";
+import { practiceSegmentsSchema } from "./models";
 import { canAccessLocalRoom } from "./local-access";
 import { discardUnreadRequestBody } from "./request-body";
 export class ApiError extends Error {
@@ -93,6 +94,7 @@ export const patchSchema = metadataSchema
   .extend({
     expectedUpdatedAt: z.number().int().min(0),
     arrangement: arrangementSchema.optional(),
+    practiceSegments: practiceSegmentsSchema.optional(),
     pages: z
       .array(
         z.object({

@@ -8,6 +8,7 @@ import {
   noCache,
 } from "@/lib/server";
 import { DEMOS, normalizeScore, type Score } from "@/lib/models";
+import { markScoreDeleted, updateScoreContent } from "@/lib/progress-storage";
 import { z } from "zod";
 import {
   cleanupScoreFiles,
@@ -66,22 +67,33 @@ export async function PATCH(
       )
     )
       throw new ApiError(400, "编排关联的原谱页面不存在。");
+    // Older clients still send progress-only PATCH requests to this route.
+    const changesContent = Object.keys(patch).some(
+      (key) => key !== "lastOpened" && key !== "lastPage",
+    );
     const next = {
       ...current,
       ...patch,
       pages,
-      updatedAt: Math.max(Date.now(), current.updatedAt + 1),
+      updatedAt: changesContent
+        ? Math.max(Date.now(), current.updatedAt + 1)
+        : current.updatedAt,
     };
-    next.lastPage = Math.min(next.lastPage, pages.length - 1);
     const result = await db()
-      .prepare(
-        "UPDATE scores SET body=?,updated_at=? WHERE owner=? AND id=? AND body=?",
+      .prepare(updateScoreContent)
+      .bind(
+        next.lastOpened,
+        patch.lastPage == null ? null : Math.min(patch.lastPage, pages.length - 1),
+        JSON.stringify(next),
+        next.updatedAt,
+        user,
+        id,
+        expectedUpdatedAt,
       )
-      .bind(JSON.stringify(next), next.updatedAt, user, id, row.body)
-      .run();
-    if (result.meta.changes !== 1)
+      .first<{ body: string }>();
+    if (!result)
       throw new ApiError(409, "曲谱刚刚有新的修改，请保留输入并刷新后重试。");
-    return noCache(normalizeScore(next));
+    return noCache(normalizeScore(JSON.parse(result.body)));
   }, req);
 }
 
@@ -135,15 +147,13 @@ export async function DELETE(
         ...(current.demoId !== undefined ? { demoId: current.demoId } : {}),
       };
       const result = await db()
-        .prepare(
-          "UPDATE scores SET body=?,updated_at=? WHERE owner=? AND id=? AND body=?",
-        )
+        .prepare(markScoreDeleted)
         .bind(
           JSON.stringify(tombstone),
           tombstone.deletedAt,
           user,
           id,
-          row.body,
+          expectedUpdatedAt,
         )
         .run();
       if (result.meta.changes !== 1)

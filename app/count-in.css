@@ -1,0 +1,110 @@
+/* Keep the pulse on the paper side of the transport without shifting the
+   music or the stop button when the first note sounds. */
+.practice-room .arrangement-reading-transport {
+  position: relative;
+}
+.practice-room .arrangement-reading-transport .practice-main-button {
+  min-width: 116px;
+}
+.practice-room .count-in-display {
+  position: absolute;
+  bottom: calc(100% + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 20px 10px 12px;
+  color: #fffefb;
+  background: var(--room-forest);
+  font-size: 13px;
+  line-height: 1.4;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 4px 18px #25241e25;
+  border-radius: 12px;
+  z-index: 2;
+  pointer-events: none;
+}
+.practice-room .count-in-display strong {
+  width: 2ch;
+  text-align: center;
+  font-size: 38px;
+  font-weight: 600;
+  line-height: 1.15;
+}
+.practice-room .count-in-beats {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 6px;
+  height: 12px;
+}
+.practice-room .count-in-beats i {
+  width: 8px;
+  height: 8px;
+  background: #a4b4a7;
+  border-radius: 50%;
+}
+.practice-room .count-in-beats i[data-accent="true"] { background: #fffefb; }
+.practice-room .count-in-beats i[data-current="true"] {
+  background: #ffba90;
+  outline: 1px solid #ffba90;
+  outline-offset: 2px;
+}
+.practice-room .arrangement-reading-toolbar .segment-manager {
+  margin-left: 6px;
+}
+@media (max-width: 640px) {
+  .practice-room .arrangement-reading-status {
+    gap: 5px;
+  }
+  .practice-room .arrangement-reading-toolbar .segment-manager {
+    margin-left: auto;
+  }
+  .practice-room .arrangement-reading-transport {
+    display: grid;
+    grid-template-columns: 1.15fr 1fr 1fr;
+    gap: 5px;
+  }
+  .practice-room .arrangement-reading-transport :is(.button, .room-choice) {
+    width: 100%;
+    min-height: 44px;
+    min-width: 0;
+    padding-inline: 4px;
+    gap: 4px;
+    justify-content: center;
+  }
+  .practice-room .arrangement-reading-transport .practice-span,
+  .practice-room .arrangement-reading-transport > span {
+    grid-column: 1 / -1;
+  }
+  .practice-room .practice-rate {
+    gap: 4px;
+    flex-direction: column;
+    position: relative;
+  }
+  .practice-room .practice-rate strong {
+    position: absolute;
+    bottom: 4px;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.2;
+    text-align: center;
+    pointer-events: none;
+  }
+  .practice-room .arrangement-reading-transport .practice-rate .room-choice {
+    padding-block: 3px 18px;
+  }
+  .practice-room .count-in-display {
+    bottom: calc(100% + 6px);
+    padding-block: 6px;
+  }
+}
+@media (max-width: 365px) {
+  .practice-room .arrangement-reading-status > svg { display: none; }
+  .practice-room .arrangement-reading-transport .practice-count-in {
+    gap: 1px;
+    padding-inline: 1px;
+  }
+}

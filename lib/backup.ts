@@ -1,11 +1,14 @@
 import JSZip from "jszip";
 import { z } from "zod";
 import { arrangementSchema } from "./arrangement";
-import { DEMOS, normalizeScore, type Score } from "./models";
+import { DEMOS, normalizeScore, practiceSegmentsSchema, type Score } from "./models";
 
 export const BACKUP_MAX_BYTES = 200 * 1024 * 1024;
-const MANIFEST_MAX_BYTES = 8 * 1024 * 1024;
-const FILE_MAX_BYTES = 20 * 1024 * 1024;
+export const MANIFEST_MAX_BYTES = 8 * 1024 * 1024;
+export const FILE_MAX_BYTES = 20 * 1024 * 1024;
+export const MAX_BACKUP_SCORES = 100;
+export const MAX_BACKUP_FILES = 1000;
+export const MAX_BACKUP_FINGERINGS = 1000;
 export const BACKUP_MANIFEST = "曲谱与笔记.json";
 const token = z.string().min(1).max(100);
 const safeToken = token.regex(/^[a-zA-Z0-9_-]+$/);
@@ -62,6 +65,7 @@ const score = z
     lastPage: z.number().int().min(0).max(199),
     demoId: z.number().int().min(0).max(2).optional(),
     arrangement: arrangementSchema.optional(),
+    practiceSegments: practiceSegmentsSchema.optional(),
     backupFiles: z.record(z.string().min(1).max(500)),
   })
   .strict();
@@ -78,10 +82,10 @@ export type BackupFingering = z.infer<typeof backupFingeringSchema>;
 const manifestSchema = z
   .object({
     format: z.literal("xianjian-backup"),
-    version: z.union([z.literal(1), z.literal(2)]),
+    version: z.union([z.literal(1), z.literal(2), z.literal(3)]),
     exportedAt: z.string().datetime(),
-    scores: z.array(score).max(100),
-    fingerings: z.array(backupFingeringSchema).max(1000).optional(),
+    scores: z.array(score).max(MAX_BACKUP_SCORES),
+    fingerings: z.array(backupFingeringSchema).max(MAX_BACKUP_FINGERINGS).optional(),
   })
   .strict();
 export type BackupManifest = z.infer<typeof manifestSchema>;
@@ -179,7 +183,9 @@ export function inspectBackupZip(bytes: Uint8Array) {
     if (
       length > (path === BACKUP_MANIFEST ? MANIFEST_MAX_BYTES : FILE_MAX_BYTES)
     )
-      invalid("备份中有文件超出大小限制。");
+      invalid(path === BACKUP_MANIFEST
+        ? "曲谱与笔记清单超过 8 MiB，请分批导出。"
+        : "备份中的单个文件超过 20 MiB。");
     total += length;
     if (
       total > BACKUP_MAX_BYTES ||
@@ -356,7 +362,7 @@ export async function parseBackup(bytes: Uint8Array): Promise<ParsedBackup> {
         if (!oldType) {
           restoredBytes += entries.get(path)!.size;
           restoredFiles++;
-          if (restoredBytes > BACKUP_MAX_BYTES || restoredFiles > 1000)
+          if (restoredBytes > BACKUP_MAX_BYTES || restoredFiles > MAX_BACKUP_FILES)
             invalid("恢复的文件总量超过 200 MB 或 1000 个文件。");
         }
       } else {
@@ -463,6 +469,17 @@ export function planBackupRestore(
         id: makeId(),
         pageId: pageIds.get(a.pageId)!,
       })),
+      // Preserve bar IDs and rotation snapshots. A missing page reference
+      // stays unresolved so an old segment never jumps to a different page.
+      ...(source.practiceSegments && {
+        practiceSegments: source.practiceSegments.map((segment) =>
+          segment.mode === "read" ? segment : {
+            ...segment,
+            a: { ...segment.a, pageId: pageIds.get(segment.a.pageId) ?? segment.a.pageId },
+            b: { ...segment.b, pageId: pageIds.get(segment.b.pageId) ?? segment.b.pageId },
+          },
+        ),
+      }),
       ...(source.arrangement
         ? {
             arrangement: {

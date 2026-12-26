@@ -120,6 +120,7 @@ export default function ArrangementPreview({
   capo,
   position,
   onSelect,
+  practice,
   editing,
   lyricFontSize: displayLyricFontSize,
 }: {
@@ -128,6 +129,12 @@ export default function ArrangementPreview({
   capo: number;
   position?: PlaybackPosition | null;
   onSelect?: (barId: string, eventId: string) => void;
+  practice?: {
+    from: number;
+    to: number;
+    disabled: boolean;
+    select: (barId: string) => void;
+  };
   editing?: ScoreEditing;
   lyricFontSize?: number;
 }) {
@@ -143,7 +150,10 @@ export default function ArrangementPreview({
       selection.eventId + ":" + selection.tick + ":" + selection.stringIndex,
     ) ?? selection;
   const root = useRef<HTMLDivElement>(null);
-  const [availableWidth, setAvailableWidth] = useState(960);
+  const clickingCell = useRef(false);
+  const [measuredWidth, setAvailableWidth] = useState(0);
+  const availableWidth = measuredWidth || 960;
+  const initialBar = useRef(practice?.from);
   useEffect(() => {
     const host = root.current;
     if (!host) return;
@@ -154,6 +164,15 @@ export default function ArrangementPreview({
     observer.observe(host);
     return () => observer.disconnect();
   }, []);
+  // Wait for the measured layout. A wide provisional row can be split into
+  // multiple systems on a narrow screen, moving the selected bar vertically.
+  useEffect(() => {
+    if (!measuredWidth || !initialBar.current) return;
+    const header = root.current?.querySelectorAll("[data-score-bar-header]")[initialBar.current - 1];
+    if (initialBar.current > 1)
+      header?.scrollIntoView({ block: "start", inline: "nearest" });
+    initialBar.current = undefined;
+  }, [measuredWidth]);
   const soundingBar = position?.event.bar.bar.id;
   useEffect(() => {
     if (soundingBar && root.current?.getClientRects().length)
@@ -446,6 +465,11 @@ export default function ArrangementPreview({
                     ),
                   );
                   const drawingWidth = systemWidth + leftPadding + rightPadding;
+                  // Fit a normal single bar on a phone. Dense bars can still
+                  // scroll locally, and editing retains full-size hit targets.
+                  const scale = practice && columns === 1
+                    ? Math.max(0.65, Math.min(1, availableWidth / drawingWidth))
+                    : 1;
                   const systemIds = new Set(system.map((bar) => bar.id));
                   return (
                     <div className="tab-score-system" key={system[0].id}>
@@ -453,8 +477,8 @@ export default function ArrangementPreview({
                         <div
                           className="tab-system-headings"
                           style={{
-                            width: measuresWidth,
-                            marginLeft: leftPadding + SCORE_STAFF_START_WIDTH,
+                            width: measuresWidth * scale,
+                            marginLeft: (leftPadding + SCORE_STAFF_START_WIDTH) * scale,
                             gridTemplateColumns: `repeat(${system.length}, minmax(0, 1fr))`,
                           }}
                         >
@@ -474,19 +498,28 @@ export default function ArrangementPreview({
                                   : ""
                               }
                             >
-                              <span>
-                                {String(barNumbers.get(bar.id)).padStart(
-                                  2,
-                                  "0",
-                                )}
-                              </span>
+                              {practice ? (
+                                <button
+                                  type="button"
+                                  className="practice-bar"
+                                  aria-label={"选择跟练第 " + barNumbers.get(bar.id) + " 小节"}
+                                  aria-pressed={barNumbers.get(bar.id)! >= practice.from &&
+                                    barNumbers.get(bar.id)! <= practice.to}
+                                  disabled={practice.disabled}
+                                  onClick={() => practice.select(bar.id)}
+                                >
+                                  {String(barNumbers.get(bar.id)).padStart(2, "0")}
+                                  {barNumbers.get(bar.id) === practice.from && <b>A 起点</b>}
+                                  {barNumbers.get(bar.id) === practice.to && <b>B 终点</b>}
+                                </button>
+                              ) : <span>{String(barNumbers.get(bar.id)).padStart(2, "0")}</span>}
                               {editing?.barTools(bar.id)}
                             </header>
                           ))}
                         </div>
                         <svg
                           className="tab-system-svg"
-                          width={drawingWidth}
+                          width={drawingWidth * scale}
                           viewBox={`${-leftPadding} 0 ${drawingWidth} ${chordSpace + lyricsTop + lyricsHeight + 8}`}
                           role="group"
                           aria-label={`第 ${barNumbers.get(system[0].id)} 至 ${barNumbers.get(system.at(-1)!.id)} 小节连续谱行`}
@@ -1357,6 +1390,7 @@ export default function ArrangementPreview({
                                                       }
                                                       onFocus={() => {
                                                         if (
+                                                          !clickingCell.current &&
                                                           !editing.locked &&
                                                           !picked
                                                         )
@@ -1370,17 +1404,18 @@ export default function ArrangementPreview({
                                                       onClick={(e) => {
                                                         e.stopPropagation();
                                                         if (!editing.locked) {
-                                                          const target =
-                                                            e.currentTarget;
+                                                          // Accept the next key immediately. The
+                                                          // click owns Shift-selection, so focus
+                                                          // must not reset the range first.
+                                                          clickingCell.current = true;
+                                                          try {
+                                                            e.currentTarget.focus({ preventScroll: true });
+                                                          } finally {
+                                                            clickingCell.current = false;
+                                                          }
                                                           editing.onSelect(
                                                             selection,
                                                             e.shiftKey,
-                                                          );
-                                                          requestAnimationFrame(
-                                                            () =>
-                                                              target.focus({
-                                                                preventScroll: true,
-                                                              }),
                                                           );
                                                         }
                                                       }}
@@ -1796,7 +1831,7 @@ export default function ArrangementPreview({
                           </g>
                         </svg>
                       </div>
-                      {systemWidth > availableWidth + 1 && (
+                      {drawingWidth * scale > availableWidth + 1 && (
                         <p className="tab-scroll-hint">
                           左右滑动当前谱行 · 上下浏览整份编排
                         </p>

@@ -1,0 +1,572 @@
+/* The score scrolls between the editing tools and the playback controls.
+   Keep SVG coordinates, system widths and lyric measurements in score space. */
+.reader .arrangement-mount {
+  scroll-padding-block: 8px;
+}
+.reader .arrangement-editor.gp-arrangement {
+  --tools-height: 48px;
+  --tool-size: 34px;
+  --paper: #fffefb;
+  --subtle: #696358;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  color: #35332c;
+  background: var(--paper);
+}
+.reader .gp-arrangement .gp-editor-header {
+  display: grid;
+  grid-template-areas: "tracks rhythm stroke commands";
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 10px;
+  position: sticky;
+  min-height: var(--tools-height);
+  margin: 0;
+  padding: 0 14px;
+  background: #f8f6f1;
+  border-bottom: 1px solid #e2ded5;
+  box-shadow: 0 2px 6px #3e322807;
+}
+.reader .gp-arrangement [data-editor-lane="vocal"] {
+  grid-template-areas: "tracks rhythm rhythm commands" "voice voice voice voice";
+}
+.reader .gp-arrangement [data-editor-lane="lyrics"] {
+  grid-template-areas: "tracks voice voice commands";
+}
+.reader .gp-arrangement .score-track-tabs {
+  grid-area: tracks;
+  flex-wrap: nowrap;
+  gap: 1px;
+  padding: 2px;
+  background: #edeae2;
+  border-radius: 8px;
+}
+.reader .gp-arrangement .score-track-tabs button {
+  min-height: var(--tool-size);
+  padding: 0 9px;
+  font-size: 14px;
+  color: #595549;
+  border: none;
+  background: none;
+  white-space: nowrap;
+}
+.reader .gp-arrangement .score-track-tabs button[aria-pressed="true"] {
+  color: white;
+  background: #344238;
+  font-weight: 500;
+}
+.reader .gp-arrangement .score-editor-toolbar {
+  grid-area: commands;
+  position: static;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: nowrap;
+  padding: 0;
+  gap: 4px;
+  background: transparent;
+}
+.reader .gp-arrangement .editor-history {
+  display: flex;
+  align-items: center;
+  border-left: 1px solid #ddd8ce;
+  padding-left: 6px;
+}
+.reader .gp-arrangement .score-editor-toolbar .icon-button {
+  width: var(--tool-size);
+  height: var(--tool-size);
+  color: #5b574d;
+}
+.reader .gp-arrangement .editor-save {
+  padding: 0 12px;
+  gap: 6px;
+  min-height: var(--tool-size);
+  font-size: 14px;
+}
+.reader .gp-arrangement .arrangement-save-state {
+  color: #535f48;
+  white-space: nowrap;
+  margin-inline: 3px 6px;
+}
+.reader .gp-arrangement .arrangement-save-state.unsaved { color: #9e472f; }
+.reader .gp-arrangement .gp-note-tools {
+  grid-area: rhythm;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: none;
+  background: transparent;
+  overflow: visible;
+}
+.reader .gp-arrangement .gp-tool-row,
+.reader .gp-arrangement .vocal-tool-row,
+.reader .gp-arrangement .transport-range {
+  min-width: 0;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  white-space: nowrap;
+  padding: 0;
+  gap: 6px;
+}
+.reader .gp-arrangement .gp-tool-row > *,
+.reader .gp-arrangement .vocal-tool-row > *,
+.reader .gp-arrangement .transport-range > * {
+  flex-shrink: 0;
+}
+.reader .gp-arrangement .gp-tool-row {
+  flex: 1;
+}
+.reader .gp-arrangement .gp-tool-row > div {
+  gap: 1px;
+  flex: none;
+}
+.reader .gp-arrangement .gp-duration-group,
+.reader .gp-arrangement .gp-modifiers {
+  padding-right: 6px;
+}
+.reader .gp-arrangement .gp-tool-row button {
+  min-width: var(--tool-size);
+  min-height: var(--tool-size);
+  padding: 0 3px;
+  outline-offset: -2px;
+}
+.reader .gp-arrangement .gp-duration-group button,
+.reader .gp-arrangement .gp-modifiers button {
+  height: 43px;
+}
+.reader .gp-arrangement .gp-duration-group svg {
+  height: 25px;
+}
+.reader .gp-arrangement .gp-modifiers strong {
+  height: 24px;
+  font-size: 20px;
+  line-height: 22px;
+}
+.reader .gp-arrangement .gp-tool-row small {
+  font-size: 11px;
+  line-height: 14px;
+}
+.reader .gp-arrangement .gp-selection-tools {
+  margin-left: auto;
+}
+.reader .gp-arrangement .gp-cursor-status,
+.reader .gp-arrangement .gp-cursor-status > div {
+  flex-wrap: nowrap;
+  gap: 0;
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
+  color: var(--subtle);
+}
+.reader .gp-arrangement .gp-cursor-status button {
+  min-height: var(--tool-size);
+  min-width: var(--tool-size);
+}
+.reader .gp-arrangement .gp-cursor-status button[aria-expanded="true"] {
+  color: #91482f;
+  background: #f1e0d3;
+}
+.reader .gp-arrangement .gp-shortcuts {
+  position: absolute;
+  top: 100%;
+  z-index: 3;
+  right: 10px;
+  left: 10px;
+  max-height: 40dvh;
+  overflow: auto;
+  border: 1px solid #dedad0;
+  background: var(--paper);
+  box-shadow: 0 8px 25px #463a2720;
+  border-radius: 6px;
+}
+.reader .gp-arrangement .gp-shortcuts p { color: var(--subtle); }
+.reader .gp-arrangement .gp-triplet-help,
+.reader .gp-arrangement .score-stroke-labels,
+.reader .gp-arrangement .score-stroke-hint,
+.reader .gp-arrangement .vocal-tools > p,
+.reader .gp-arrangement [data-vocal-input-status="available"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  padding: 0;
+  margin: 0;
+  clip-path: inset(50%);
+}
+.reader .gp-arrangement .score-stroke-tools {
+  grid-area: stroke;
+  margin: 0;
+  padding: 0 0 0 8px;
+  border: none;
+  border-left: 1px solid #ddd8ce;
+  background: none;
+  border-radius: 0;
+}
+.reader .gp-arrangement .score-stroke-bar,
+.reader .gp-arrangement .score-stroke-options {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.reader .gp-arrangement .score-stroke-bar button {
+  flex-direction: row;
+  gap: 3px;
+  min-width: var(--tool-size);
+  min-height: var(--tool-size);
+  padding: 2px 6px;
+}
+.reader .gp-arrangement .vocal-tools {
+  grid-area: voice;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+}
+.reader .gp-arrangement .vocal-tool-row {
+  min-height: 43px;
+  gap: 10px;
+}
+.reader .gp-arrangement .vocal-tool-row label {
+  flex-direction: row;
+  align-items: center;
+  color: var(--subtle);
+}
+.reader .gp-arrangement .vocal-tool-row button {
+  outline-offset: -2px;
+}
+.reader .gp-arrangement .vocal-input-status {
+  padding: 4px;
+  gap: 5px;
+  line-height: 1.4;
+}
+.editor-settings-panel[data-slot="popover-content"] {
+  max-width: calc(100vw - 16px);
+  max-height: var(--radix-popover-content-available-height);
+  overflow-y: auto;
+}
+.editor-settings-panel > header,
+.editor-settings-panel .score-global-settings > label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.editor-settings-panel .score-global-settings {
+  border: 0;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 12px 0 8px !important;
+}
+.editor-settings-panel .score-global-settings .room-choice {
+  width: 132px;
+  max-width: 55%;
+}
+.editor-settings-panel .score-capo { display: block; color: #696358; }
+.editor-settings-panel .button { width: 100%; }
+
+.reader .gp-arrangement .gp-score-workspace {
+  flex: 1;
+  min-width: 0;
+  gap: 0;
+}
+.reader .gp-arrangement .editable-score {
+  padding: 0 clamp(8px, 2vw, 40px) 12px;
+  background: var(--paper);
+  border-radius: 0;
+  border: none;
+  box-shadow: none;
+}
+.reader .gp-arrangement .editable-score .tab-preview-heading {
+  display: none;
+}
+.reader .gp-arrangement .score-section-heading {
+  height: 31px;
+  margin-bottom: 0 !important;
+  flex-wrap: nowrap;
+}
+.reader .gp-arrangement .score-section-heading > input {
+  font-family: "Songti SC", SimSun, serif;
+  font-weight: 600;
+  color: #35332c;
+  padding: 2px 4px;
+}
+.reader .gp-arrangement .section-letter {
+  background: #ebefe7;
+  color: #344238;
+}
+.reader .gp-arrangement .score-section-heading .room-choice {
+  height: 28px;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--subtle);
+}
+.reader .gp-arrangement .tab-system-headings > header {
+  padding-block: 0;
+  min-height: 27px;
+  color: var(--subtle);
+  font-size: 12px;
+}
+.reader .gp-arrangement .score-bar-actions button {
+  height: 26px;
+  color: var(--subtle);
+}
+.reader .gp-arrangement .score-note-cell,
+.reader .gp-arrangement .vocal-lane-hit,
+.reader .gp-arrangement .vocal-note-target,
+.reader .gp-arrangement .score-lyric-input,
+.reader .gp-arrangement .tab-preview-bar {
+  scroll-margin-block: calc(var(--tools-height) + 12px) 68px;
+}
+.reader .gp-arrangement .gp-properties {
+  position: sticky;
+  top: var(--tools-height);
+  max-height: calc(100dvh - var(--tools-height) - 132px);
+  overflow-y: auto;
+  border-radius: 0;
+}
+.reader .gp-arrangement .arrangement-savebar {
+  padding: 10px 16px;
+  margin: 0;
+}
+.reader .gp-arrangement .arrangement-savebar > span {
+  color: var(--subtle);
+  font-size: 12px;
+}
+.reader .gp-arrangement .arrangement-transport {
+  display: flex;
+  align-items: center;
+  padding: 0 14px;
+  min-height: 56px;
+  gap: 12px;
+  margin: 0;
+  background: #f8f6f1;
+  box-shadow: 0 -2px 6px #3e322807;
+  border-color: #dedad0;
+  z-index: 9;
+}
+.reader .gp-arrangement .transport-main {
+  flex: none;
+  gap: 9px;
+}
+.reader .gp-arrangement .transport-main .button {
+  padding: 0 14px;
+  height: 38px;
+}
+.reader .gp-arrangement .transport-position {
+  flex: none;
+  width: 146px;
+  gap: 0;
+}
+.reader .gp-arrangement .transport-position strong,
+.reader .gp-arrangement .transport-position span,
+.reader .gp-arrangement .editor-context > span {
+  color: var(--subtle);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.reader .gp-arrangement .editor-tempo {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.reader .gp-arrangement .transport-range {
+  margin: 0;
+}
+.reader .gp-arrangement .transport-range .room-choice {
+  min-width: 72px;
+  max-width: 154px;
+  height: 36px;
+  outline-offset: -2px;
+}
+.reader .gp-arrangement .editor-context {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: 1;
+  min-width: 0;
+  gap: 10px;
+  font-size: 12px;
+}
+.reader .gp-arrangement .gp-fret-entry {
+  flex: none;
+  padding: 0;
+  white-space: nowrap;
+}
+.reader .gp-arrangement .editor-save-short,
+.reader .gp-arrangement .editor-saved-prefix { display: none; }
+@media (max-width: 1550px) {
+  .reader .gp-arrangement .score-stroke-options span { display: none; }
+}
+@media (min-width: 1281px) and (max-width: 1479px) {
+  .reader .arrangement-editor.gp-arrangement { --tool-size: 31px; }
+  .reader .gp-arrangement .gp-editor-header { column-gap: 6px; padding-inline: 8px; }
+  .reader .gp-arrangement .score-track-tabs button { padding: 0 7px; }
+  .reader .gp-arrangement .editor-save { padding-inline: 9px; }
+  .reader .gp-arrangement .editor-save-long,
+  .reader .gp-arrangement .gp-cursor-status button > span { display: none; }
+  .reader .gp-arrangement .editor-save-short { display: inline; }
+}
+@media (max-width: 1280px) {
+  .reader .arrangement-editor.gp-arrangement { --tools-height: 92px; }
+  .reader .gp-arrangement .gp-editor-header {
+    grid-template-areas: "tracks stroke commands" "rhythm rhythm rhythm";
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    justify-content: space-between;
+    padding-inline: 10px;
+  }
+  .reader .gp-arrangement [data-editor-lane="lyrics"] {
+    grid-template-areas: "tracks . commands" "voice voice voice";
+  }
+  .reader .gp-arrangement [data-editor-lane="vocal"] {
+    grid-template-areas: "tracks . commands" "rhythm rhythm rhythm" "voice voice voice";
+  }
+  .reader .gp-arrangement .score-stroke-tools {
+    border: none;
+    padding: 0;
+    justify-self: center;
+  }
+  .reader .gp-arrangement .score-stroke-options span { display: inline; }
+  .reader .gp-arrangement .gp-tool-row button { min-width: 40px; }
+  .reader .gp-arrangement .transport-position { width: 116px; }
+}
+@media (max-width: 1000px) {
+  .reader .gp-arrangement .score-stroke-options span { display: none; }
+  .reader .gp-arrangement .gp-properties {
+    position: static;
+    max-height: 36dvh;
+  }
+  .reader .gp-arrangement .transport-position { display: none; }
+  .reader .gp-arrangement .editor-context > span { display: none; }
+  .reader .gp-arrangement .editor-context:not(:has(.gp-fret-entry)) { display: none; }
+  .reader .gp-arrangement .editor-context:has(.gp-fret-entry) { flex: none; }
+}
+@media (max-width: 760px) {
+  .reader .arrangement-editor.gp-arrangement {
+    --tools-height: 144px;
+    --tool-size: 44px;
+  }
+  .reader .gp-arrangement .gp-editor-header {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas: "tracks commands" "rhythm rhythm" "stroke stroke";
+    padding: 2px 6px;
+    gap: 2px;
+  }
+  .reader .gp-arrangement [data-editor-lane="lyrics"] {
+    grid-template-areas: "tracks commands" "voice voice";
+  }
+  .reader .gp-arrangement [data-editor-lane="vocal"] {
+    grid-template-areas: "tracks commands" "rhythm rhythm" "voice voice";
+  }
+  .reader .gp-arrangement .score-track-tabs button {
+    padding: 0 6px;
+    min-width: 44px;
+    font-size: 13px;
+  }
+  .reader .gp-arrangement .editor-history { padding: 0; border: none; }
+  .reader .gp-arrangement .score-editor-toolbar { gap: 0; }
+  .reader .gp-arrangement .gp-note-tools {
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  .reader .gp-arrangement .gp-tool-row {
+    overflow: visible;
+    flex: none;
+  }
+  .reader .gp-arrangement .gp-tool-row button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .reader .gp-arrangement .score-stroke-options span {
+    display: inline;
+    font-size: 12px;
+  }
+  .reader .gp-arrangement .score-stroke-bar button {
+    padding: 0 6px;
+    font-size: 12px;
+  }
+  .reader .gp-arrangement .arrangement-transport {
+    min-height: 56px;
+    gap: 4px;
+    padding-inline: 6px;
+  }
+  .reader .gp-arrangement .transport-main { gap: 3px; }
+  .reader .gp-arrangement .transport-main .button {
+    height: 44px;
+    padding: 0 8px;
+    font-size: 13px;
+    gap: 4px;
+  }
+  .reader .gp-arrangement .loop-button { width: 44px; height: 44px; }
+  .reader .gp-arrangement .transport-range {
+    flex: 1;
+    gap: 4px;
+  }
+  .reader .gp-arrangement .transport-range .room-choice {
+    height: 44px;
+    padding-inline: 6px;
+    min-width: 60px;
+  }
+  .reader .gp-arrangement .gp-fret-entry {
+    position: absolute;
+    right: 0;
+    bottom: 100%;
+    left: 0;
+    justify-content: center;
+    background: #f8f6f1;
+    border-top: 1px solid var(--border);
+    padding-block: 4px;
+  }
+  .reader .gp-arrangement .gp-fret-entry > button,
+  .reader .gp-arrangement .gp-fret-entry :is(input,select) {
+    min-height: 44px;
+  }
+  .reader .gp-arrangement .score-section-heading { height: 40px; gap: 2px; }
+  .reader .gp-arrangement .score-section-heading .room-choice { height: 36px; padding-inline: 4px; }
+  .reader .gp-arrangement .score-section-actions .icon-button { width: 32px; height: 36px; }
+  .reader .gp-arrangement .score-bar-actions button { height: 34px; width: 34px; }
+  .reader .gp-arrangement :is(.score-note-cell, .vocal-lane-hit, .vocal-note-target, .score-lyric-input, .tab-preview-bar) {
+    scroll-margin-block: 210px 120px;
+  }
+}
+@media (max-width: 500px) {
+  .reader .gp-arrangement .editor-tempo,
+  .reader .gp-arrangement .editor-save-long,
+  .reader .gp-arrangement .editor-save svg { display: none; }
+  .reader .gp-arrangement .editor-save-short { display: inline; }
+  .reader .gp-arrangement .editor-save {
+    min-width: 44px;
+    padding: 0 5px;
+    font-size: 12px;
+  }
+  .reader .gp-arrangement .score-stroke-options button {
+    gap: 1px;
+    padding: 1px 5px;
+    flex-direction: column;
+  }
+  .reader .gp-arrangement .score-stroke-options span { line-height: 1.2; }
+}
+@media (max-width: 390px) {
+  .reader .gp-arrangement .editor-saved-prefix { display: inline; }
+  .reader .gp-arrangement .arrangement-save-state {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+@media (max-width: 354px) {
+  .reader .gp-arrangement .score-editor-toolbar .icon-button { width: 38px; }
+  .reader .gp-arrangement .editor-save { padding: 0 3px; }
+}
+@media (max-height: 620px) {
+  .reader .gp-arrangement .gp-editor-header { position: static; }
+  .reader .gp-arrangement :is(.score-note-cell, .vocal-lane-hit, .vocal-note-target, .score-lyric-input, .tab-preview-bar) {
+    scroll-margin-block: 12px 120px;
+  }
+}

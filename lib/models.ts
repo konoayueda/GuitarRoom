@@ -1,4 +1,15 @@
 import { normalizeArrangement, type Arrangement } from "./arrangement";
+import { practiceSegmentSchema, type PracticeSegment } from "./practice-segments";
+
+// Only validate structure here. Editing an arrangement or rotating an original
+// may invalidate a range without invalidating the user's saved practice list.
+export const practiceSegmentsSchema = practiceSegmentSchema
+  .array()
+  .max(100)
+  .refine(
+    (items) => new Set(items.map((item) => item.id)).size === items.length,
+    "练习段标识不能重复。",
+  );
 
 export type Annotation = {
   id: string;
@@ -37,6 +48,7 @@ export type Score = {
   lastPage: number;
   demoId?: number;
   arrangement?: Arrangement;
+  practiceSegments?: PracticeSegment[];
 };
 export type ScoreLibrary = { scores: Score[]; dismissedDemoIds: string[] };
 export const statusLabels = {

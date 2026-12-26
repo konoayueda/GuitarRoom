@@ -2,8 +2,6 @@
 import {
   Plus,
   Trash2,
-  Undo2,
-  Redo2,
   ChevronLeft,
   ChevronRight,
 } from "lucide-react";
@@ -58,10 +56,6 @@ export default function VocalTools({
   onTie,
   vocalKey,
   onKey,
-  onUndo,
-  onRedo,
-  canUndo,
-  canRedo,
 }: {
   lane: "vocal" | "lyrics";
   locked: boolean;
@@ -110,10 +104,6 @@ export default function VocalTools({
   onTie: () => void;
   vocalKey: string;
   onKey: (v: string) => void;
-  onUndo: () => void;
-  onRedo: () => void;
-  canUndo: boolean;
-  canRedo: boolean;
 }) {
   const unit = meter === "6/8" ? 12 : 24,
     beat = 1 + tick / unit,
@@ -283,24 +273,6 @@ export default function VocalTools({
             title="调整整份编排的歌词字号，保存编排后沿用。"
           />
         )}
-        <div className="vocal-tool-history">
-          <button
-            className="icon-button"
-            disabled={locked || !canUndo}
-            aria-label="撤销编排修改"
-            onClick={onUndo}
-          >
-            <Undo2 size={16} />
-          </button>
-          <button
-            className="icon-button"
-            disabled={locked || !canRedo}
-            aria-label="重做编排修改"
-            onClick={onRedo}
-          >
-            <Redo2 size={16} />
-          </button>
-        </div>
       </div>
       <div className="vocal-tool-row">
         {lane === "vocal" ? (

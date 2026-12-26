@@ -101,7 +101,7 @@ export function ScoreStrokeTools({
               aria-label={option.label}
               aria-pressed={enabled && stroke === option.stroke}
               disabled={locked || !enabled}
-              title={option.description}
+              title={option.label + " · " + option.description}
               onClick={() => {
                 if (!locked && enabled) onStroke(option.stroke);
               }}

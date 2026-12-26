@@ -1,0 +1,311 @@
+/* The reader uses the entire viewport. Navigation stays mounted for the library and lab. */
+.room-main.room-reading { width: 100%; min-width: 0; }
+.lab-navigation { display: none; }
+.room-sidebar[data-slot="sidebar-container"] { border-color: var(--sidebar-border); }
+.library-brand.brand { padding: 26px 24px 34px !important; }
+.library-local.sidebar-footer { gap: 8px; padding: 20px 16px !important; }
+.library-local.sidebar-footer span { margin: 0; color: #696358; }
+.library-page {
+  container-type: inline-size;
+  --label: #696358;
+  --pine: #344238;
+  --clay: #9a472f;
+  padding: 26px clamp(24px, 3.1vw, 60px) 40px;
+}
+.library-heading, .library-title, .library-backups, .library-backups button,
+.library-banner small, .library-reminder, .library-entry-details,
+.library-entry-link, .library-entry-tools, .library-status {
+  display: flex;
+  align-items: center;
+}
+.library-heading { gap: 22px; margin-bottom: 20px; }
+.library-title { flex: 1; gap: 14px; }
+.library-title h1 { font-size: 29px; white-space: nowrap; }
+.library-title > span { font-size: 13px; color: var(--label); }
+.library-heading .primary { min-height: 44px; padding: 8px 16px; }
+.library-backups { gap: 2px; }
+.library-backups button {
+  min-height: 40px;
+  gap: 7px;
+  color: var(--label);
+  font-size: 14px;
+  padding: 0 11px;
+  border-radius: 6px;
+}
+.library-backups button:hover, .library-layout button:hover,
+.library-entry-tools button:hover { background: #efe9df; color: var(--clay); }
+
+/* The soundhole and fretboard are decorative. The practice text stays selectable. */
+.library-banner {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: var(--pine);
+  color: #fff9ed;
+  min-height: 168px;
+  padding: 22px 32% 22px 30px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  border-radius: 12px 12px 0 0;
+}
+.library-rosette {
+  position: absolute;
+  z-index: -1;
+  width: clamp(360px, 43%, 550px);
+  top: 50%;
+  right: -1%;
+  transform: translateY(-50%);
+  mask-image: linear-gradient(to right, transparent 0%, black 40%);
+  opacity: .86;
+}
+.library-feature-copy { min-width: 0; }
+.library-banner small { font-size: 13px; letter-spacing: 1px; gap: 7px; color: #e6d8b4; }
+.library-banner h2 {
+  font: 600 29px/1.4 "Songti SC", "SimSun", serif;
+  letter-spacing: 1px;
+  margin: 7px 0;
+}
+.library-banner p { font-size: 14px; color: #f0eee1; line-height: 1.6; }
+.library-banner .library-reminder { font-size: 13px; margin-top: 6px; gap: 7px; color: #d7dfd1; }
+.library-reminder svg { flex-shrink: 0; }
+.library-banner .light { background: #fff5df; color: var(--pine); min-height: 44px; font-weight: 600; }
+.library-banner .light:hover { background: #fffdf8; }
+.library-banner .light:focus-visible { outline-color: #fff5df; }
+.library-banner h2, .library-reminder span, .library-entry-name > *,
+.library-entry-details > span:last-child, .library-cover > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Reuse all tempo, meter and beat controls on one line at desktop widths. */
+.library-feature .quick-practice {
+  display: grid;
+  grid-template-columns: auto auto minmax(60px, 1fr) 100px auto;
+  gap: clamp(12px, 2.5cqi, 34px);
+  padding: 8px 24px;
+  border-radius: 10px;
+  background: #f1eee5;
+}
+.library-banner + .quick-practice { border-radius: 0 0 12px 12px; border-top: 0; }
+.library-feature .section-line { gap: 16px; color: #504d43; }
+.library-feature .quick-practice .meter-button {
+  font: 600 14px/1.3 Georgia, serif;
+  width: 44px;
+  min-height: 32px;
+}
+.library-feature .tempo-stepper, .library-feature .quick-practice .beat-dots { margin: 0; }
+.library-feature .tempo-number {
+  font: 600 19px/1.2 "Microsoft YaHei", sans-serif;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  min-width: 82px;
+}
+.library-feature .tempo-number span { font-size: 12px; color: var(--label); }
+.library-feature .tempo-stepper button, .library-layout button, .library-entry-tools button {
+  display: grid;
+  place-items: center;
+  height: 36px;
+  width: 36px;
+  color: var(--label);
+  border-radius: 6px;
+}
+.library-feature [data-slot="slider-track"] { background: #d9d1bf; }
+.library-feature [data-slot="slider"] { min-height: 36px; }
+.library-feature .beat-dots { justify-content: center; gap: 9px; }
+.library-feature .beat-dots i { width: 9px; height: 9px; }
+.library-feature .beat-dots i.active { box-shadow: 0 0 0 3px #b9573d23; }
+.library-feature .quick-practice > p { display: none; }
+.library-feature .quick-practice .button { padding: 8px 13px; min-height: 38px; background: #fffcf5; }
+.library-feature .quick-practice .button:hover { background: #fff; }
+
+.library-controls {
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) minmax(180px, 28%) auto auto;
+  align-items: center;
+  gap: 12px;
+  margin: 20px 0 18px;
+}
+.library-controls [data-slot="tabs-list"] { gap: 21px; padding: 0; min-height: 40px; }
+.library-controls [data-slot="tabs-trigger"] { padding: 0; color: var(--label); font-size: 14px; }
+.library-controls [data-slot="tabs-trigger"][data-state="active"] { color: var(--clay); font-weight: 600; }
+.library-controls [data-slot="tabs-trigger"]::after { background: var(--primary); bottom: 0; }
+.library-controls .room-choice, .library-layout, .library-search {
+  display: flex;
+  align-items: center;
+  border: 1px solid #ded9ce;
+  background: var(--card);
+  border-radius: 8px;
+  color: var(--label);
+  min-height: 40px;
+  font-size: 14px;
+}
+.library-controls .room-choice { min-width: 114px; }
+.library-search { gap: 9px; padding: 0 12px; min-width: 0; }
+.library-search svg { flex-shrink: 0; }
+.library-search:focus-within { outline: 2px solid var(--primary); }
+.library-search input { min-width: 0; width: 100%; outline: 0; color: var(--foreground); }
+.library-search input::placeholder { color: var(--label); }
+.library-layout { padding: 2px; gap: 2px; }
+.library-layout button { height: 34px; }
+.library-layout [aria-pressed="true"] { background: #e5ebe3; color: var(--pine); }
+.library-page .empty-state { color: var(--label); }
+
+.library-scores { display: grid; }
+.library-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 20px; }
+.library-cards:has(> :nth-child(3)) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+}
+.library-entry {
+  position: relative;
+  min-width: 0;
+  background: var(--card);
+  border: 1px solid #e1dcd1;
+  border-radius: 10px;
+  transition: box-shadow .2s, border-color .2s;
+}
+.library-entry:hover { border-color: #cfc4b2; box-shadow: 0 5px 18px #5343290d; }
+.library-open {
+  display: grid;
+  text-align: left;
+  width: 100%;
+  border-radius: inherit;
+  color: var(--label);
+  font-size: 13px;
+}
+.library-cards .library-open { grid-template-columns: minmax(0, 1fr) auto; }
+.library-cover {
+  position: relative;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: #efe9dd;
+  color: #7e705d;
+}
+.library-cards .library-cover {
+  grid-column: 1 / -1;
+  border-radius: 9px 9px 0 0;
+  height: clamp(122px, 13cqi, 165px);
+}
+.library-cover img { width: 100%; height: 100%; object-fit: cover; object-position: top; position: absolute; }
+.library-cover[data-demo="0"] { background: #eee0d0; }
+.library-cover[data-demo="1"] { background: #e3e8dc; }
+.library-cover[data-demo="2"] { background: #e2eaec; }
+.library-cover[data-demo] img { object-position: 50% 22%; mix-blend-mode: multiply; }
+.library-cover > span {
+  position: absolute;
+  bottom: 9px;
+  left: 12px;
+  max-width: calc(100% - 24px);
+  padding: 3px 8px;
+  font-size: 12px;
+  color: #544e42;
+  background: #fffdf6f2;
+  border-radius: 4px;
+}
+.library-entry-name, .library-entry-name > * { display: block; min-width: 0; }
+.library-entry-name strong {
+  font: 600 19px/1.45 "Songti SC", "SimSun", serif;
+  color: var(--foreground);
+  margin-bottom: 3px;
+}
+.library-entry-name .library-unsaved { color: var(--clay); }
+.library-cards .library-entry-name { grid-column: 1 / -1; padding: 14px 94px 12px 16px; }
+.library-entry-details { min-width: 0; gap: 12px; }
+.library-status {
+  flex: none;
+  line-height: 24px;
+  font-size: 12px;
+  padding: 0 8px;
+  background: #f1eee7;
+  border-radius: 5px;
+  color: #635c4b;
+}
+.library-status[data-status="practicing"] { background: #f8e5da; color: #8c422b; }
+.library-status[data-status="mastered"] { background: #e5ebe2; color: #405642; }
+.library-entry-link { color: var(--clay); gap: 5px; font-size: 14px; white-space: nowrap; }
+.library-cards .library-entry-details { margin: 0 10px 16px 16px; }
+.library-cards .library-entry-link { margin: 0 16px 16px 0; }
+.library-entry-tools { position: absolute; right: 9px; }
+.library-cards .library-entry-tools { bottom: 73px; }
+.library-entry-tools [aria-pressed="true"] { color: var(--primary); }
+.library-list { gap: 8px; }
+.library-list .library-open {
+  grid-template-columns: 62px minmax(0, 1fr) minmax(155px, 27%) auto;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 112px 10px 12px;
+}
+.library-list .library-cover { height: 58px; border-radius: 5px; }
+.library-list .library-cover > span { display: none; }
+.library-list .library-entry-tools { top: 50%; transform: translateY(-50%); }
+
+@container (max-width: 800px) {
+  .library-controls { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .library-controls [data-slot="tabs"] { grid-column: 1 / -1; }
+  .library-banner { padding-right: 28%; }
+  .library-rosette { right: -96px; }
+  .library-feature .quick-practice { padding: 6px 12px; gap: 8px; }
+}
+@container (max-width: 605px) {
+  .library-heading { display: grid; grid-template-columns: 1fr auto; gap: 6px; margin-bottom: 10px; }
+  .library-title { gap: 8px; }
+  .library-title h1 { font-size: 24px; }
+  .library-title > span { font-size: 12px; }
+  .library-heading .primary { padding-inline: 10px; }
+  .library-backups { grid-column: 1 / -1; grid-row: 2; justify-content: space-between; }
+  .library-backups button { min-height: 44px; padding: 0 6px; }
+  .library-banner { padding: 20px; flex-direction: column; align-items: start; gap: 14px; }
+  .library-feature-copy { max-width: 100%; }
+  .library-banner h2 { font-size: 24px; }
+  .library-rosette { right: -127px; opacity: .34; }
+  .library-feature .quick-practice {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto 12px 36px;
+    gap: 2px 10px;
+    padding: 8px;
+  }
+  .library-feature .section-line { gap: 6px; justify-content: space-between; }
+  .library-feature .tempo-stepper { gap: 0; }
+  .library-feature .beat-dots { grid-area: 2 / 1; gap: 6px; }
+  .library-feature [data-slot="slider"] { grid-area: 3 / 1; }
+  .library-feature .quick-practice .button {
+    grid-area: 2 / 2 / 4 / 3;
+    min-height: 44px;
+  }
+  .library-feature .tempo-stepper button, .library-feature .quick-practice .meter-button,
+  .library-layout button, .library-entry-tools button { width: 44px; height: 44px; }
+  .library-controls { gap: 8px; margin: 10px 0 16px; }
+  .library-controls [data-slot="tabs-list"] { width: 100%; gap: 12px; min-height: 44px; }
+  .library-controls .room-choice, .library-search { min-height: 44px; }
+  .library-cards .library-entry-tools { bottom: 67px; }
+  .library-cards .library-entry-name { padding-right: 104px; }
+  .library-list .library-open {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding: 12px 94px 12px 14px;
+  }
+  .library-list .library-cover, .library-list .library-entry-link { display: none; }
+  .library-list .library-entry-tools { right: 3px; }
+}
+@container (max-width: 450px) {
+  .library-controls { grid-template-columns: 1fr auto; }
+  .library-search { grid-column: 1 / -1; }
+  .library-controls .room-choice { width: 100%; }
+  .library-controls [data-slot="tabs-trigger"] { font-size: 13px; }
+}
+@container (max-width: 345px) {
+  .library-title > span, .library-feature .section-line svg { display: none; }
+  .library-feature .section-line { gap: 2px; }
+  .library-feature .section-line span { white-space: nowrap; }
+  .library-feature .tempo-number { min-width: 76px; }
+  .library-banner { padding: 16px; }
+}
+@media (max-width: 767px) {
+  .library-page { padding: 12px 14px 24px; }
+  .library-title .mobile-trigger, .lab-navigation button { width: 44px; height: 44px; }
+  .lab-navigation { display: flex; align-items: center; gap: 8px; padding: 4px 12px; }
+}

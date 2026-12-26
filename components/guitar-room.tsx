@@ -1,45 +1,27 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  BookOpen,
-  Music2,
-  Guitar,
-  Heart,
-  Plus,
-  Search,
-  ArrowUpRight,
-  Play,
-  ChevronRight,
   Download,
-  Upload,
-  AudioLines,
   FolderHeart,
-  FileText,
+  LayoutGrid,
+  List,
+  Plus,
   RefreshCw,
-  Trash2,
+  Search,
+  Upload,
 } from "lucide-react";
-import {
-  SidebarProvider,
-  Sidebar,
-  SidebarContent,
-  SidebarHeader,
-  SidebarFooter,
-  SidebarMenu,
-  SidebarMenuItem,
-  SidebarMenuButton,
-  SidebarTrigger,
-} from "@/components/ui/sidebar";
+import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Toaster, toast } from "sonner";
 import {
   DEMOS,
   normalizeScore,
-  pageUrl,
+  statusLabels,
   type Score,
   type ScorePatch,
   type ScoreLibrary,
 } from "@/lib/models";
-import { api, jsonBody, downloadBlob, Choice } from "./room-controls";
+import { api, jsonBody, Choice } from "./room-controls";
 import ImportDialog from "./import-dialog";
 import {
   AlertDialog,
@@ -52,99 +34,33 @@ import {
   AlertDialogAction,
 } from "./ui/alert-dialog";
 import Reader from "./reader";
+import { useNoteDrafts } from "@/hooks/use-note-drafts";
 import type { RecognitionDraft } from "@/lib/recognition";
 import type { Arrangement } from "@/lib/arrangement";
 import ChordLab from "./chord-lab";
-import Metronome from "./metronome";
-import { CHORDS } from "@/lib/chords";
-import type { BackupFingering } from "@/lib/backup";
-const palette = ["clay", "olive", "blue"];
-function Staff({ demoId = 0 }: { demoId?: number }) {
-  const names =
-    demoId === 1
-      ? ["C", "Am", "Dm", "G"]
-      : demoId === 2
-        ? ["Em", "C", "G", "D"]
-        : ["C", "Am", "Fmaj7", "G"];
-  return (
-    <svg
-      viewBox="0 0 440 130"
-      className="staff"
-      aria-label="原创分解和弦练习预览"
-    >
-      {[0, 1].map((row) => (
-        <g key={row} transform={"translate(0," + row * 68 + ")"}>
-          {[0, 1, 2, 3, 4, 5].map((s) => (
-            <line
-              key={s}
-              x1="16"
-              y1={28 + s * 5}
-              x2="424"
-              y2={28 + s * 5}
-              stroke="currentColor"
-              strokeWidth=".6"
-              opacity=".4"
-            />
-          ))}
-          {names.map((ch, i) => {
-            const frets = CHORDS.find((c) => c.name === ch)!.frets;
-            const strings = [1, 3, 2, 3, 4, 3, 2, 3];
-            return (
-              <g key={ch}>
-                <text
-                  x={24 + i * 104}
-                  y="17"
-                  fontSize="12"
-                  fill="currentColor"
-                  fontFamily="Georgia"
-                >
-                  {ch}
-                </text>
-                <line
-                  x1={16 + i * 104}
-                  y1="28"
-                  x2={16 + i * 104}
-                  y2="53"
-                  stroke="currentColor"
-                  opacity=".4"
-                />
-                {strings.map((_, n) => {
-                  let si = strings[(n + demoId) % 8];
-                  if (frets[si] < 0) si = 2;
-                  return (
-                    <text
-                      key={n}
-                      x={23 + i * 104 + n * 12}
-                      y={31 + (5 - si) * 5}
-                      fill="currentColor"
-                      fontSize="7"
-                      stroke="var(--paper,#fcf8f0)"
-                      strokeWidth="3"
-                      paintOrder="stroke"
-                    >
-                      {frets[si]}
-                    </text>
-                  );
-                })}
-              </g>
-            );
-          })}
-        </g>
-      ))}
-    </svg>
-  );
-}
+import { clearPractice } from "@/lib/practice-position";
+import type { PracticeSegment, SaveSegments } from "@/lib/practice-segments";
+import { LibraryNav, LibraryFeature, LibraryEntry } from "./score-library";
+import BackupExportDialog from "./backup-export-dialog";
 export default function GuitarRoom() {
   const [scores, setScores] = useState<Score[]>(DEMOS),
     [view, setView] = useState("library"),
     [active, setActive] = useState<string | null>(null),
+    [resume, setResume] = useState<boolean | PracticeSegment>(false),
+    [labFromReader, setLabFromReader] = useState(false),
+    [libraryOrigin, setLibraryOrigin] = useState("library"),
+    [layout, setLayout] = useState<"cards" | "list">("cards"),
     [importing, setImporting] = useState(false),
     [filter, setFilter] = useState("all"),
     [query, setQuery] = useState(""),
     [sort, setSort] = useState("recent"),
     [error, setError] = useState(""),
-    [loading, setLoading] = useState(true),
-    [exporting, setExporting] = useState(false);
+    [loading, setLoading] = useState(true);
+  const [exportTarget, setExportTarget] = useState<{
+    scoreId?: string;
+    pending: Promise<unknown>;
+  } | null>(null);
+  const exporting = exportTarget !== null;
   const [checkingBackup, setCheckingBackup] = useState(false),
     [restoring, setRestoring] = useState(false),
     [restoreError, setRestoreError] = useState("");
@@ -153,6 +69,7 @@ export default function GuitarRoom() {
     scores: number;
     pages: number;
     fingerings: number;
+    segments: number;
   } | null>(null);
   const backupInput = useRef<HTMLInputElement>(null);
   const [arrangementDrafts, setArrangementDrafts] = useState<
@@ -161,8 +78,15 @@ export default function GuitarRoom() {
   const [recognitionDrafts, setRecognitionDrafts] = useState<
     Record<string, RecognitionDraft>
   >({});
+  const notes = useNoteDrafts();
+  const restoreNotes = notes.restore;
+  const unprotectedNote = Object.values(notes.active).some(entry => !entry.cached);
+  function hasUnsavedDraft(scoreId: string) {
+    return !!(notes.active[scoreId] || arrangementDrafts[scoreId] || recognitionDrafts[scoreId]);
+  }
   useEffect(() => {
     if (
+      !unprotectedNote &&
       !Object.keys(arrangementDrafts).length &&
       !Object.keys(recognitionDrafts).length
     )
@@ -173,7 +97,7 @@ export default function GuitarRoom() {
     };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [arrangementDrafts, recognitionDrafts]);
+  }, [arrangementDrafts, recognitionDrafts, unprotectedNote]);
   const [deleteTarget, setDeleteTarget] = useState<Score | null>(null),
     [deleting, setDeleting] = useState(false),
     [deleteError, setDeleteError] = useState("");
@@ -199,7 +123,8 @@ export default function GuitarRoom() {
         const remote = merged.get(local.id);
         if (
           remote
-            ? local.updatedAt > remote.updatedAt
+            ? local.updatedAt > remote.updatedAt ||
+              (local.updatedAt === remote.updatedAt && local.lastOpened > remote.lastOpened)
             : persisted.current.has(local.id) &&
               startingVersions.get(local.id) !== local.updatedAt
         )
@@ -213,6 +138,7 @@ export default function GuitarRoom() {
         ),
       ];
       const visible = all.filter((s) => !confirmedDeletedIds.current.has(s.id));
+      restoreNotes(visible);
       ref.current = visible;
       setScores(visible);
       setError("");
@@ -221,7 +147,7 @@ export default function GuitarRoom() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [restoreNotes]);
   useEffect(() => {
     // This effect initializes the personal room from its storage API.
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -246,6 +172,20 @@ export default function GuitarRoom() {
             setScores(ref.current);
           }
           const patch = typeof change === "function" ? change(current) : change;
+          if (patch.lastOpened !== undefined &&
+              Object.keys(patch).every(key => key === "lastOpened" || key === "lastPage")) {
+            const progress = await api<Pick<Score, "lastOpened" | "lastPage">>(
+              "/api/scores/" + id + "/progress",
+              { method: "PATCH", ...jsonBody(patch) },
+            );
+            // Progress acknowledgments never replace the local content/version pair.
+            const latest = ref.current.find(s => s.id === id) ?? current;
+            if (progress.lastOpened < latest.lastOpened) return latest;
+            const result = { ...latest, lastPage: progress.lastPage, lastOpened: progress.lastOpened };
+            ref.current = ref.current.map(s => s.id === id ? result : s);
+            setScores(ref.current);
+            return result;
+          }
           const normalized = {
             ...patch,
             expectedUpdatedAt: current.updatedAt,
@@ -296,6 +236,8 @@ export default function GuitarRoom() {
           },
         );
         confirmedDeletedIds.current.add(id);
+        notes.remove(current);
+        clearPractice(id);
         ref.current = ref.current.filter((s) => s.id !== id);
         setScores(ref.current);
         persisted.current.delete(id);
@@ -328,7 +270,18 @@ export default function GuitarRoom() {
       setDeleting(false);
     }
   }
-  function openScore(score: Score) {
+  function saveSegments(score: Score): SaveSegments {
+    return async practiceSegments => {
+      await update(score.id, current => {
+        if (JSON.stringify(current.practiceSegments ?? []) !== JSON.stringify(score.practiceSegments ?? []))
+          throw new Error("练习段列表有更新，请重新打开列表核对。");
+        return { practiceSegments };
+      });
+    };
+  }
+  function openScore(score: Score, resume: boolean | PracticeSegment = false) {
+    setLibraryOrigin(view === "favorites" ? "favorites" : "library");
+    setResume(resume);
     setActive(score.id);
     setView("reader");
     window.scrollTo(0, 0);
@@ -417,95 +370,18 @@ export default function GuitarRoom() {
     }
     return () => abort.abort();
   }, []);
-  async function backup(selection: Score[]) {
+  function backup(score?: Score) {
     if (exporting || restoring || checkingBackup) return;
-    if (
-      selection.some((s) => arrangementDrafts[s.id] || recognitionDrafts[s.id])
-    ) {
+    if ((score ? [score] : scores).some((s) => hasUnsavedDraft(s.id))) {
       toast.error(
-        "请先保存编排或处理识别草稿，再导出备份；备份只包含已保存的内容。",
+        "请先保存或处理当前窗口的笔记、编排和识别草稿，再导出已保存的内容。",
       );
       return;
     }
-    if (selection.length > 100) {
-      toast.error("每次备份最多 100 份曲谱，请在阅读器中分批导出单份曲谱。");
-      return;
-    }
-    setExporting(true);
-    const tid = toast.loading("正在整理原谱、编排和笔记…");
-    try {
-      await queue.current.catch(() => {});
-      const { default: JSZip } = await import("jszip");
-      const { parseBackup, backupFingeringSchema, BACKUP_MAX_BYTES } =
-        await import("@/lib/backup");
-      const zip = new JSZip(),
-        manifests = [];
-      let originalBytes = 0;
-      for (const chosen of selection) {
-        const s = ref.current.find((score) => score.id === chosen.id);
-        if (!s) throw new Error("曲谱库已发生变化，请重新导出备份。");
-        const files: Record<string, string> = {};
-        for (const p of s.pages) {
-          if (!p.fileId || files[p.fileId]) continue;
-          // Demo scores refer to trusted assets bundled with every local release.
-          const name = p.name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_");
-          const path = s.id + "/" + p.fileId + "-" + name;
-          const response = await fetch(pageUrl(p));
-          if (!response.ok)
-            throw new Error("未能读取 " + s.title + " 的原文件，请稍后重试。");
-          const bytes = new Uint8Array(await response.arrayBuffer());
-          if (bytes.length > 20 * 1024 * 1024)
-            throw new Error("单份原文件超过 20 MB，暂不能导出为可恢复备份。");
-          originalBytes += bytes.length;
-          if (originalBytes > BACKUP_MAX_BYTES)
-            throw new Error("备份最多 200 MB，请分别导出部分曲谱。");
-          zip.file(path, bytes);
-          files[p.fileId] = path;
-        }
-        manifests.push({ ...s, backupFiles: files });
-      }
-      const fingerings = backupFingeringSchema
-        .array()
-        .max(1000)
-        .parse(await api<BackupFingering[]>("/api/fingerings"));
-      zip.file(
-        "曲谱与笔记.json",
-        JSON.stringify(
-          {
-            format: "xianjian-backup",
-            version: 2,
-            exportedAt: new Date().toISOString(),
-            scores: manifests,
-            fingerings,
-          },
-          null,
-          2,
-        ),
-      );
-      zip.file(
-        "阅读说明.txt",
-        "在弦间的曲谱库点击「恢复备份」，选择这份 ZIP。恢复会新增副本，保留现有曲谱；已有相同指型的收藏会保留原内容。备份包含原谱、页序旋转、标签收藏、批注笔记、已保存编排、唱音和歌词，以及收藏指型。未保存草稿不包含在备份中。",
-      );
-      const bytes = await zip.generateAsync({
-        type: "uint8array",
-        compression: "STORE",
-      });
-      if (bytes.length > BACKUP_MAX_BYTES)
-        throw new Error("备份最多 200 MB，请分别导出部分曲谱。");
-      // Verify that a downloaded archive can actually be restored, before offering it.
-      await parseBackup(bytes);
-      downloadBlob(
-        new Blob([bytes as BlobPart], { type: "application/zip" }),
-        "弦间-" +
-          (selection.length === 1 ? selection[0].title : "曲谱库") +
-          "-备份.zip",
-      );
-      toast.success("可恢复的完整备份已导出", { id: tid });
-    } catch (e) {
-      toast.error((e as Error).message, { id: tid });
-    } finally {
-      setExporting(false);
-    }
+    setExportTarget({
+      scoreId: score?.id,
+      pending: queue.current.catch(() => {}),
+    });
   }
   async function inspectBackup(file?: File) {
     if (!file || restoring || checkingBackup || exporting) return;
@@ -524,6 +400,7 @@ export default function GuitarRoom() {
         scores: manifest.scores.length,
         pages: manifest.scores.reduce((n, s) => n + s.pages.length, 0),
         fingerings: manifest.fingerings?.length ?? 0,
+        segments: manifest.scores.reduce((n, s) => n + (s.practiceSegments?.length ?? 0), 0),
       });
       toast.dismiss(tid);
     } catch (e) {
@@ -579,11 +456,11 @@ export default function GuitarRoom() {
     }
   }
   const selected = scores.find((s) => s.id === active);
-  const recent = [...scores].sort((a, b) => b.lastOpened - a.lastOpened)[0];
-  const visible = scores
+  const favorites = view === "favorites";
+  const collection = favorites ? scores.filter((score) => score.favorite) : scores;
+  const visible = collection
     .filter(
       (s) =>
-        (view !== "favorites" || s.favorite) &&
         (filter === "all" || s.status === filter) &&
         [s.title, s.artist, ...s.tags]
           .join(" ")
@@ -597,89 +474,30 @@ export default function GuitarRoom() {
           ? b.createdAt - a.createdAt
           : b.lastOpened - a.lastOpened || b.createdAt - a.createdAt,
     );
+  const reading = view === "reader" && !!selected;
+  const backupBusy = loading || exporting || checkingBackup || restoring;
+  function navigateLibrary(destination: string) {
+    setLabFromReader(false);
+    setView(destination);
+    setFilter("all");
+    setQuery("");
+    window.scrollTo(0, 0);
+  }
+
   return (
     <SidebarProvider
-      style={{ "--sidebar-width": "230px" } as React.CSSProperties}
+      style={{ "--sidebar-width": "212px" } as React.CSSProperties}
     >
-      <Sidebar className="room-sidebar">
-        <SidebarHeader className="brand">
-          <span className="brand-mark">
-            <AudioLines size={23} />
-          </span>
-          <div>
-            <strong>弦间</strong>
-            <span>GUITAR ROOM</span>
-          </div>
-        </SidebarHeader>
-        <SidebarContent className="nav-content">
-          <div className="nav-label">我的练习室</div>
-          <SidebarMenu>
-            {[
-              { icon: BookOpen, label: "我的曲谱", id: "library" },
-              { icon: Guitar, label: "和弦实验室", id: "lab" },
-              { icon: Heart, label: "我的收藏", id: "favorites" },
-            ].map((n) => (
-              <SidebarMenuItem key={n.id}>
-                <SidebarMenuButton
-                  isActive={
-                    view === n.id || (n.id === "library" && view === "reader")
-                  }
-                  className="nav-button"
-                  onClick={() => {
-                    setView(n.id);
-                    setFilter("all");
-                    setQuery("");
-                  }}
-                >
-                  <n.icon size={19} />
-                  <span>{n.label}</span>
-                  {n.id === "library" && (
-                    <span className="nav-count">
-                      {String(scores.length).padStart(2, "0")}
-                    </span>
-                  )}
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            ))}
-          </SidebarMenu>
-          <div className="sidebar-note">
-            <Music2 size={19} />
-            <p>
-              每天一点，
-              <br />
-              让喜欢的旋律更熟悉。
-            </p>
-          </div>
-        </SidebarContent>
-        <SidebarFooter className="sidebar-footer">
-          <div className="avatar">我</div>
-          <div>
-            <strong>我的吉他琴房</strong>
-            <span>曲谱与笔记，妥善收藏</span>
-          </div>
-        </SidebarFooter>
-      </Sidebar>
-      <main className="room-main">
-        <header className="topbar">
-          <div className="breadcrumb">
-            <SidebarTrigger className="mobile-trigger" />
-            <span>我的练习室</span>
-            <ChevronRight size={14} />
-            <strong>
-              {view === "lab"
-                ? "和弦实验室"
-                : view === "reader"
-                  ? "练习台"
-                  : view === "favorites"
-                    ? "我的收藏"
-                    : "曲谱库"}
-            </strong>
-          </div>
-          <span className="top-note">
-            <span className="tiny-string" />
-            让练习，慢慢成为日常
-          </span>
-        </header>
+      {!reading && (
+        <LibraryNav view={view} scores={scores} onNavigate={navigateLibrary} />
+      )}
+      <main className={reading ? "room-main room-reading" : "room-main"}>
+        {view === "lab" && (
+          <header className="lab-navigation">
+            <SidebarTrigger aria-label="打开导航" />
+            弦间
+          </header>
+        )}
         {error && (
           <div className="error-banner" role="alert">
             <span>{error}</span>
@@ -689,14 +507,22 @@ export default function GuitarRoom() {
             </button>
           </div>
         )}
-        {view === "reader" && selected ? (
+        {selected && (reading || (view === "lab" && labFromReader)) && (
           <Reader
             key={selected.id}
+            visible={reading}
             score={selected}
+            resume={resume}
+            onSaveSegments={saveSegments(selected)}
+            notes={notes.editor(selected)}
             onPatch={update}
-            onBack={() => setView("library")}
-            onLab={() => setView("lab")}
-            onExport={(s) => void backup([s])}
+            onBack={() => setView(libraryOrigin)}
+            onLab={() => {
+              setLabFromReader(true);
+              setView("lab");
+              window.scrollTo(0, 0);
+            }}
+            onExport={backup}
             onDelete={() => requestDelete(selected)}
             recognitionDraft={recognitionDrafts[selected.id]}
             onRecognitionDraft={(draft, expectedId) =>
@@ -724,24 +550,40 @@ export default function GuitarRoom() {
               })
             }
           />
-        ) : view === "lab" ? (
+        )}
+        {reading ? null : view === "lab" ? (
           <ChordLab
-            onBackToScore={selected ? () => setView("reader") : undefined}
+            score={selected && {
+              ...selected,
+              arrangement: arrangementDrafts[selected.id] ?? selected.arrangement,
+            }}
+            onBackToScore={selected ? () => {
+              if (!labFromReader) setResume(false);
+              setLabFromReader(false);
+              setView("reader");
+              window.scrollTo(0, 0);
+            } : undefined}
           />
         ) : (
-          <div className="page-content">
-            <div className="page-heading">
-              <div>
-                <div className="eyebrow">YOUR MUSIC, YOUR PACE</div>
-                <h1>
-                  {view === "favorites" ? "我的收藏" : "我的曲谱"}
-                  <span className="title-dot">.</span>
-                </h1>
-                <p>
-                  {view === "favorites"
-                    ? "想反复弹起的旋律，都留在这里。"
-                    : "收好喜欢的旋律，在这里慢慢练习。"}
-                </p>
+          <div className="library-page">
+            <header className="library-heading">
+              <div className="library-title">
+                <SidebarTrigger className="mobile-trigger" aria-label="打开导航" />
+                <h1>{favorites ? "我的收藏" : "我的曲谱"}</h1>
+                <span aria-live="polite">
+                  {loading ? "读取中…" : collection.length + " 份"}
+                </span>
+              </div>
+              <div className="library-backups">
+                <button disabled={backupBusy} onClick={() => backup()}
+                  title="导出整个曲谱库，包括未收藏的曲谱">
+                  <Download size={16} />
+                  {exporting ? "正在导出…" : "导出备份"}
+                </button>
+                <button disabled={backupBusy} onClick={() => backupInput.current?.click()}>
+                  <Upload size={16} />
+                  {checkingBackup ? "正在检查…" : restoring ? "正在恢复…" : "恢复备份"}
+                </button>
               </div>
               <button
                 className="button primary"
@@ -751,273 +593,117 @@ export default function GuitarRoom() {
                 <Plus size={18} />
                 导入曲谱
               </button>
-            </div>
-            {view !== "favorites" && recent && (
-              <section className="welcome-grid">
-                <div className="practice-feature">
-                  <div className="feature-copy">
-                    <span className="small-label">
-                      {recent.lastOpened
-                        ? "继续上次练习"
-                        : "今日练习 · 原创示范"}
-                    </span>
-                    <h2>{recent.title}</h2>
-                    <p>
-                      {recent.demoId !== undefined
-                        ? "从四个开放和弦，找回手指的节奏。"
-                        : recent.artist || "接着上次的位置，再练一小段。"}
-                    </p>
-                    <div className="feature-tags">
-                      <span>{recent.key} 调</span>
-                      <span>Capo {recent.capo}</span>
-                      <span>{recent.pages.length} 页曲谱</span>
-                    </div>
-                    <button
-                      className="button light"
-                      disabled={loading}
-                      onClick={() => openScore(recent)}
-                    >
-                      <Play size={16} fill="currentColor" />
-                      {recent.lastOpened ? "继续练习" : "打开练习谱"}
-                      <ArrowUpRight size={16} />
-                    </button>
-                  </div>
-                  <div className="feature-score">
-                    <div className="paper-heading">
-                      <span>MY PRACTICE NOTES</span>
-                      <Music2 size={18} />
-                    </div>
-                    <h3>{recent.title}</h3>
-                    <p>
-                      {recent.demoId !== undefined
-                        ? "Original guitar study"
-                        : "My guitar score"}
-                    </p>
-                    {recent.demoId !== undefined ? (
-                      <Staff demoId={recent.demoId} />
-                    ) : (
-                      <div className="feature-file">
-                        <FileText size={48} />
-                        <span>{recent.pages.length} 页 · 我的练习谱</span>
-                      </div>
-                    )}
-                    <div className="paper-foot">六弦之间，自有节奏。</div>
-                  </div>
-                </div>
-                <Metronome />
-              </section>
+            </header>
+            {!favorites && (
+              <LibraryFeature scores={scores} loading={loading} onOpen={openScore} />
             )}
-            <div className="library-toolbar">
+            <div className="library-controls">
               <Tabs value={filter} onValueChange={setFilter}>
-                <TabsList variant="line" className="filter-tabs">
-                  <TabsTrigger value="all">
-                    全部曲谱{" "}
-                    <span>
-                      {
-                        scores.filter((s) => view !== "favorites" || s.favorite)
-                          .length
-                      }
-                    </span>
-                  </TabsTrigger>
-                  <TabsTrigger value="practicing">正在练习</TabsTrigger>
-                  <TabsTrigger value="mastered">已掌握</TabsTrigger>
+                <TabsList variant="line" aria-label="练习状态筛选">
+                  <TabsTrigger value="all">全部曲谱</TabsTrigger>
+                  {Object.entries(statusLabels).map(([status, label]) => (
+                    <TabsTrigger key={status} value={status}>{label}</TabsTrigger>
+                  ))}
                 </TabsList>
               </Tabs>
-              <label className="search-box">
+              <label className="library-search">
                 <Search size={17} />
                 <input
+                  type="search"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="搜索曲名、标签…"
+                  placeholder="搜索曲名、作者、标签"
                   aria-label="搜索曲谱"
                 />
               </label>
-            </div>
-            <div className="collection-heading">
-              <span>
-                {loading ? "正在读取曲谱库…" : visible.length + " 份曲谱"}
-              </span>
               <Choice
                 label="曲谱排序"
                 value={sort}
                 onChange={setSort}
                 options={[
-                  { value: "recent", label: "最近练习" },
+                  { value: "recent", label: "最近打开" },
                   { value: "added", label: "最近添加" },
                   { value: "title", label: "曲名排序" },
                 ]}
               />
+              <div className="library-layout" role="group" aria-label="曲库布局">
+                <button
+                  aria-pressed={layout === "cards"}
+                  title="卡片视图"
+                  aria-label="卡片视图"
+                  onClick={() => setLayout("cards")}
+                >
+                  <LayoutGrid size={17} />
+                </button>
+                <button
+                  aria-pressed={layout === "list"}
+                  title="列表视图"
+                  aria-label="列表视图"
+                  onClick={() => setLayout("list")}
+                >
+                  <List size={18} />
+                </button>
+              </div>
             </div>
-            <section className="score-grid">
-              {visible.map((s, i) => (
-                <article className="score-card" key={s.id}>
-                  <button
-                    className={"score-cover " + palette[(s.demoId ?? i) % 3]}
-                    disabled={loading}
-                    onClick={() => openScore(s)}
-                    aria-label={"打开" + s.title}
-                  >
-                    {s.demoId !== undefined ? (
-                      <>
-                        <div className="cover-top">
-                          <span>弦间 · 练习手记</span>
-                          <span>0{s.demoId + 1}</span>
-                        </div>
-                        <h3>{s.title}</h3>
-                        <span className="cover-sub">{s.tags[0]}</span>
-                        <Staff demoId={s.demoId} />
-                        <span className="cover-label">
-                          ORIGINAL GUITAR STUDY
-                        </span>
-                      </>
-                    ) : s.pages[0]?.type !== "application/pdf" ? (
-                      <>
-                        {/* Protected originals use the current signed-in request. */}
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          className="uploaded-cover"
-                          src={pageUrl(s.pages[0])}
-                          alt={s.title + "封面"}
-                        />
-                        <span className="file-badge">
-                          图片谱 · {s.pages.length} 页
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        <div className="cover-top">
-                          <span>我的曲谱</span>
-                          <FileText size={17} />
-                        </div>
-                        <h3>{s.title}</h3>
-                        <span className="cover-sub">
-                          {s.artist || "PDF 曲谱"}
-                        </span>
-                        <div className="pdf-cover-icon">
-                          <FileText size={43} />
-                          <span>{s.pages.length} PAGES</span>
-                        </div>
-                        <span className="cover-label">
-                          PERSONAL GUITAR COLLECTION
-                        </span>
-                      </>
-                    )}
-                  </button>
-                  <div className="score-info">
-                    <div>
-                      <h3>{s.title}</h3>
-                      <p>{s.artist || "我的曲谱"}</p>
-                    </div>
-                    <button
-                      className={"icon-button " + (s.favorite ? "hearted" : "")}
-                      aria-label={(s.favorite ? "取消收藏" : "收藏") + s.title}
-                      aria-pressed={s.favorite}
-                      onClick={() =>
-                        void update(s.id, { favorite: !s.favorite }).catch(
-                          (e) => toast.error(e.message),
-                        )
-                      }
-                    >
-                      <Heart
-                        size={19}
-                        fill={s.favorite ? "currentColor" : "none"}
-                      />
-                    </button>
-                  </div>
-                  <div className="score-delete-row">
-                    <button
-                      className="score-delete-button"
-                      disabled={loading || deleting}
-                      onClick={() => requestDelete(s)}
-                      aria-label={"删除曲谱：" + s.title}
-                    >
-                      <Trash2 size={14} />
-                      删除曲谱
-                    </button>
-                  </div>
-                  <div className="score-meta">
-                    <span>
-                      {s.status === "practicing" ? (
-                        <>
-                          <span className="practice-dot" />
-                          正在练习
-                        </>
-                      ) : s.status === "mastered" ? (
-                        "已掌握"
-                      ) : s.demoId !== undefined ? (
-                        <>
-                          <Music2 size={13} />
-                          原创示范谱
-                        </>
-                      ) : (
-                        s.tags[0] || "想练"
-                      )}
-                    </span>
-                    <span>
-                      {s.key} 调 · {s.pages.length} 页
-                    </span>
-                  </div>
-                </article>
+            <section
+              className={"library-scores library-" + layout}
+              aria-label={visible.length + " 份曲谱"}
+              aria-busy={loading}
+            >
+              {visible.map((score) => (
+                <LibraryEntry
+                  key={score.id}
+                  score={score}
+                  loading={loading}
+                  deleting={deleting}
+                  hasNoteDraft={!!notes.active[score.id]}
+                  onOpen={() => openScore(score)}
+                  hasArrangementDraft={!!arrangementDrafts[score.id]}
+                  onOpenSegment={segment => openScore(score, segment)}
+                  onSaveSegments={saveSegments(score)}
+                  onDelete={() => requestDelete(score)}
+                  onFavorite={() =>
+                    void update(score.id, { favorite: !score.favorite }).catch(
+                      (e) => toast.error(e.message),
+                    )
+                  }
+                />
               ))}
             </section>
-            {!visible.length && (
+            {!visible.length && !loading && (
               <div className="empty-state">
                 <FolderHeart size={35} />
                 <h3>
-                  {query
-                    ? "还没有找到这份曲谱"
-                    : view === "favorites"
-                      ? "把喜欢的谱子留下"
-                      : "这里还没有曲谱"}
+                  {query || filter !== "all"
+                    ? "没有符合条件的曲谱"
+                    : favorites ? "还没有收藏曲谱" : "这里还没有曲谱"}
                 </h3>
                 <p>
-                  {query
-                    ? "试试曲名、作者或标签。"
-                    : view === "favorites"
+                  {query || filter !== "all"
+                    ? "试试其他曲名、作者、标签，或清除筛选条件。"
+                    : favorites
                       ? "点击曲谱旁的爱心，就会收进这里。"
-                      : "导入一份曲谱，或更换筛选条件。"}
+                      : "导入图片或 PDF，也可以从备份恢复曲谱。"}
                 </p>
-                <button
-                  className="button secondary-button"
-                  onClick={() => {
-                    setQuery("");
-                    setFilter("all");
-                    if (view === "favorites") setView("library");
-                  }}
-                >
-                  查看全部曲谱
-                </button>
+                {query || filter !== "all" || favorites ? (
+                  <button
+                    className="button secondary-button"
+                    onClick={() => navigateLibrary(query || filter !== "all" ? view : "library")}
+                  >
+                    {query || filter !== "all" ? "清除筛选" : "查看全部曲谱"}
+                  </button>
+                ) : null}
               </div>
             )}
-            <div className="library-foot">
-              <span>
-                <FolderHeart size={16} />
-                原谱与笔记，留在自己的琴房。
-              </span>
-              <div className="library-backup-actions">
-                <button
-                  disabled={loading || exporting || checkingBackup || restoring}
-                  onClick={() => void backup(scores)}
-                >
-                  <Download size={14} />
-                  {exporting ? "正在导出…" : "导出备份"}
-                </button>
-                <button
-                  disabled={loading || exporting || checkingBackup || restoring}
-                  onClick={() => backupInput.current?.click()}
-                >
-                  <Upload size={14} />
-                  {checkingBackup
-                    ? "正在检查…"
-                    : restoring
-                      ? "正在恢复…"
-                      : "恢复备份"}
-                </button>
-              </div>
-            </div>
           </div>
         )}
       </main>
+      {exportTarget && (
+        <BackupExportDialog
+          {...exportTarget}
+          onClose={() => setExportTarget(null)}
+        />
+      )}
       <input
         ref={backupInput}
         type="file"
@@ -1043,6 +729,7 @@ export default function GuitarRoom() {
             <AlertDialogDescription>
               {restoreTarget?.file.name} 包含 {restoreTarget?.scores} 份曲谱、
               {restoreTarget?.pages} 页原谱
+              {restoreTarget?.segments ? "、" + restoreTarget.segments + " 个命名练习段" : ""}
               {restoreTarget?.fingerings
                 ? "，以及 " + restoreTarget.fingerings + " 个收藏指型"
                 : ""}
@@ -1092,10 +779,8 @@ export default function GuitarRoom() {
             <AlertDialogTitle>删除「{deleteTarget?.title}」？</AlertDialogTitle>
             <AlertDialogDescription>
               这份曲谱的原文件、批注、练习笔记和编排将一并删除，无法撤销。
-              {deleteTarget &&
-              (arrangementDrafts[deleteTarget.id] ||
-                recognitionDrafts[deleteTarget.id])
-                ? "未保存的编排和识别草稿也会删除。"
+              {deleteTarget && hasUnsavedDraft(deleteTarget.id)
+                ? "未保存的笔记、编排和识别草稿也会删除。"
                 : ""}
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -1119,7 +804,13 @@ export default function GuitarRoom() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-      <Toaster position="bottom-right" richColors closeButton />
+      <Toaster
+        position="bottom-right"
+        offset={reading ? { bottom: 80 } : undefined}
+        mobileOffset={reading ? { bottom: 174 } : undefined}
+        richColors
+        closeButton
+      />
     </SidebarProvider>
   );
 }

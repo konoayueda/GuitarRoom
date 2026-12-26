@@ -3,8 +3,6 @@ import {
   Copy,
   ClipboardPaste,
   Scissors,
-  Undo2,
-  Redo2,
   Keyboard,
   SlidersHorizontal,
   ChevronLeft,
@@ -65,14 +63,9 @@ export default function ScoreNoteTools({
   canPaste,
   onAnchor,
   selecting,
-  onUndo,
-  onRedo,
-  canUndo,
-  canRedo,
   onMove,
   onProperties,
   properties,
-  location,
   onHelp,
   help,
 }: {
@@ -93,14 +86,9 @@ export default function ScoreNoteTools({
   canPaste: boolean;
   onAnchor: () => void;
   selecting: boolean;
-  onUndo: () => void;
-  onRedo: () => void;
-  canUndo: boolean;
-  canRedo: boolean;
   onMove: (n: number) => void;
   onProperties: () => void;
   properties: boolean;
-  location: string;
   onHelp: () => void;
   help: boolean;
 }) {
@@ -211,32 +199,15 @@ export default function ScoreNoteTools({
           >
             <ClipboardPaste size={17} />
           </button>
-          <button
-            disabled={locked || !canUndo}
-            onClick={onUndo}
-            aria-label="撤销编排修改"
-            title="撤销（Ctrl+Z）"
-          >
-            <Undo2 size={17} />
-          </button>
-          <button
-            disabled={locked || !canRedo}
-            onClick={onRedo}
-            aria-label="重做编排修改"
-            title="重做（Ctrl+Shift+Z）"
-          >
-            <Redo2 size={17} />
-          </button>
         </div>
       </div>
       <div className="gp-cursor-status">
-        <span aria-live="polite">{location}</span>
-        <strong>{durationLabel(duration)}</strong>
         <div>
           <button
             disabled={locked || !canCopy}
             onClick={() => onMove(-1)}
             aria-label="上一拍位"
+            title="上一拍位"
           >
             <ChevronLeft size={17} />
           </button>
@@ -244,12 +215,14 @@ export default function ScoreNoteTools({
             disabled={locked || !canCopy}
             onClick={() => onMove(1)}
             aria-label="下一拍位"
+            title="下一拍位"
           >
             <ChevronRight size={17} />
           </button>
           <button
             onClick={onProperties}
             aria-label="显示音符属性"
+            title="音符与和弦属性"
             aria-expanded={properties}
           >
             <SlidersHorizontal size={16} />
@@ -258,6 +231,7 @@ export default function ScoreNoteTools({
           <button
             onClick={onHelp}
             aria-label="显示编排快捷键"
+            title="编排快捷键"
             aria-expanded={help}
           >
             <Keyboard size={17} />

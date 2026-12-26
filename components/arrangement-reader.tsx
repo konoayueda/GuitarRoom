@@ -1,8 +1,8 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpen,
-  NotebookPen,
+  ScanLine,
   Play,
   Square,
   Repeat2,
@@ -14,6 +14,15 @@ import { Choice } from "./room-controls";
 import ArrangementPreview from "./arrangement-preview";
 import LyricFontSizeControl from "./lyric-font-size-control";
 import { useArrangementPlayer } from "./arrangement-player";
+import PracticeSegments from "./practice-segments";
+import type { CountInBars } from "@/lib/count-in";
+import {
+  matchingSegment,
+  practiceExample,
+  type PracticeSegment,
+  type PracticeSpan,
+  type SaveSegments,
+} from "@/lib/practice-segments";
 import {
   arrangementSchema,
   arrangementProblems,
@@ -21,10 +30,15 @@ import {
   type Arrangement,
 } from "@/lib/arrangement";
 import { initialArrangementForScore } from "@/lib/score-key";
+import { createReadingScroll } from "@/lib/arrangement-scroll";
+import { rememberPractice, type PracticePosition } from "@/lib/practice-position";
 import type { Score } from "@/lib/models";
 import { toast } from "sonner";
 export default function ArrangementReader({
   score,
+  resume,
+  onRecognize,
+  onSaveSegments,
   draft,
   active,
   onEdit,
@@ -32,18 +46,51 @@ export default function ArrangementReader({
   onPlay,
 }: {
   score: Score;
+  resume?: PracticePosition;
+  onRecognize: () => void;
+  onSaveSegments: SaveSegments;
   draft?: Arrangement;
   active: boolean;
   onEdit: () => void;
   stopPlayback: boolean;
   onPlay: () => void;
 }) {
-  const value =
-    draft ?? score.arrangement ?? initialArrangementForScore(score.key);
-  const [part, setPart] = useState<"both" | "guitar" | "vocal">("both");
+  const pageId = score.pages[0].id;
+  const demoId = score.demoId ?? score.pages[0]?.demo;
+  const example = !draft && !score.arrangement && demoId !== undefined;
+  const value = useMemo(() => draft ?? score.arrangement ??
+    (demoId === undefined ? initialArrangementForScore(score.key) :
+      practiceExample(demoId, pageId)),
+    [draft, score.arrangement, score.key, demoId, pageId]);
+  const restored = !draft && resume?.mode === "read" ? resume : undefined;
+  const [preferredId, setPreferredId] = useState(restored?.segmentId);
+  const [part, setPart] = useState<"both" | "guitar" | "vocal">(restored?.part ?? "both");
   const [zoom, setZoom] = useState("100"),
-    [loop, setLoop] = useState(false),
+    [loop, setLoop] = useState(restored?.loop ?? false),
+    [rate, setRate] = useState(restored?.rate ?? 1),
+    [countIn, setCountIn] = useState<CountInBars>(restored?.countIn ?? 1),
     [scrolling, setScrolling] = useState(false);
+  const [selection, setSelection] = useState(
+    restored?.from && restored.to ? { from: restored.from, to: restored.to } : undefined,
+  );
+  const [choosingEnd, setChoosingEnd] = useState(false);
+  const bars = useMemo(() => listBars(value), [value]);
+  const count = bars.length;
+  const start = bars.findIndex(b => b.bar.id === selection?.from);
+  const end = bars.findIndex(b => b.bar.id === selection?.to);
+  const range = start >= 0 && end >= start ? selection : undefined;
+  const sounding = useMemo(() => ({ ...value, bpm: value.bpm * rate }), [value, rate]);
+  function selectBar(id: string) {
+    if (!range || !choosingEnd) {
+      setSelection({ from: id, to: id });
+      setChoosingEnd(true);
+      setLoop(true);
+    } else {
+      setSelection(bars.findIndex(b => b.bar.id === id) < start
+        ? { from: id, to: range.from } : { from: range.from, to: id });
+      setChoosingEnd(false);
+    }
+  }
   const [lyricFontOverride, setLyricFontOverride] = useState<{
     scoreId: string;
     size?: number;
@@ -54,30 +101,84 @@ export default function ArrangementReader({
     lyricFontOverride.scoreId === score.id ? lyricFontOverride.size : undefined;
   const area = useRef<HTMLDivElement>(null);
   const player = useArrangementPlayer(
-    value,
+    sounding,
     score.capo,
     active,
-    undefined,
+    range,
     loop,
     stopPlayback,
     part,
+    countIn,
   );
-  const invalid =
+  const invalid = useMemo(() =>
     arrangementProblems(value).length > 0 ||
-    !arrangementSchema.safeParse(value).success;
-  const count = listBars(value).length;
+    !arrangementSchema.safeParse(value).success, [value]);
+  const span = useMemo<PracticeSpan | undefined>(() =>
+    !draft && !invalid && range
+      ? { mode: "read", ...range, example, loop, rate, part, countIn }
+      : undefined,
+    [draft, invalid, range, example, loop, rate, part, countIn]);
+  const hint = draft ? "请先保存编排，再使用练习段。"
+    : invalid ? "请先在写谱中检查小节时值。"
+    : !range ? "点选小节编号设置练习范围，再保存练习段。" : undefined;
+  function locateBar(id: string) {
+    area.current?.querySelector(`[data-score-bar-header="${CSS.escape(id)}"]`)
+      ?.scrollIntoView({ block: "start", inline: "nearest" });
+  }
+  function apply(segment: PracticeSegment) {
+    if (segment.mode !== "read" || draft || player.playing) return;
+    const first = bars.findIndex(b => b.bar.id === segment.from);
+    const last = bars.findIndex(b => b.bar.id === segment.to);
+    if (segment.example !== example || first < 0 || last < first) {
+      toast.error("练习段对应的小节已变动，请重新选择范围。");
+      return;
+    }
+    setScrolling(false);
+    setChoosingEnd(false);
+    setSelection({ from: segment.from, to: segment.to });
+    setPreferredId(segment.id);
+    setRate(segment.rate);
+    setPart(segment.part);
+    setLoop(segment.loop);
+    setCountIn(segment.countIn);
+    requestAnimationFrame(() => locateBar(segment.from));
+  }
+  if (!active && scrolling) setScrolling(false);
   useEffect(() => {
-    if (!active || !scrolling || player.playing) return;
+    if (active && player.playing && !player.counting && !draft) {
+      const segmentId = matchingSegment(score, span, preferredId)?.id;
+      rememberPractice(score, {
+        mode: "read", ...range, rate, loop, part, example, countIn, segmentId,
+      });
+    }
+  }, [active, player.playing, player.counting, score, draft, example, range, rate, loop, part, countIn, span, preferredId]);
+  const stop = player.stop;
+  useEffect(() => {
+    if (!active) return;
+    const visibility = () => { if (document.hidden) stop(); };
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented) stop();
+    };
+    window.addEventListener("blur", stop);
+    window.addEventListener("pagehide", stop);
+    window.addEventListener("keydown", key);
+    document.addEventListener("visibilitychange", visibility);
+    return () => {
+      window.removeEventListener("blur", stop);
+      window.removeEventListener("pagehide", stop);
+      window.removeEventListener("keydown", key);
+      document.removeEventListener("visibilitychange", visibility);
+    };
+  }, [active, stop]);
+  useEffect(() => {
+    if (!active || !scrolling || player.playing || !area.current) return;
+    const advance = createReadingScroll(area.current);
     let frame = 0,
       last = performance.now();
     const tick = (now: number) => {
-      const el = area.current;
-      if (el) {
-        el.scrollTop += (now - last) * 0.024;
-        if (el.scrollTop + el.clientHeight >= el.scrollHeight - 1) {
-          setScrolling(false);
-          return;
-        }
+      if (advance(now - last)) {
+        setScrolling(false);
+        return;
       }
       last = now;
       frame = requestAnimationFrame(tick);
@@ -87,15 +188,15 @@ export default function ArrangementReader({
   }, [active, scrolling, player.playing]);
   return (
     <div className="arrangement-reading-workspace">
-      <div className="arrangement-reading-toolbar">
+      {count > 0 && <div className="arrangement-reading-toolbar">
         <div className="arrangement-reading-status">
           <BookOpen size={18} />
-          <strong>整份编排</strong>
+          <strong>{example ? "示范编排" : "编排跟练"}</strong>
           <span>{count} 小节</span>
           <span className={draft ? "unsaved-label" : "saved-label"}>
             {draft ? (
               "未保存预览"
-            ) : score.arrangement ? (
+            ) : example ? "预览" : score.arrangement ? (
               <>
                 <Check size={13} />
                 已保存
@@ -104,11 +205,23 @@ export default function ArrangementReader({
               "尚未编排"
             )}
           </span>
+          <PracticeSegments
+            score={score}
+            mode="read"
+            preferredId={preferredId}
+            span={span}
+            onOpen={() => setScrolling(false)}
+            onApply={apply}
+            onSave={onSaveSegments}
+            disabled={player.playing || !!draft}
+            hint={hint}
+          />
         </div>
         <div className="tool-group">
           <Choice
             label="编排阅读试听声部"
             value={part}
+            disabled={player.playing}
             onChange={(v) => setPart(v as typeof part)}
             options={[
               { value: "both", label: "吉他 + 唱音" },
@@ -130,17 +243,13 @@ export default function ArrangementReader({
             onChange={(size) =>
               setLyricFontOverride({ scoreId: score.id, size })
             }
-            title="仅调整本次阅读的歌词显示；要保存默认字号，请在编排编辑中调整并保存。"
+            title="仅调整本次跟练的歌词显示。可在写谱时保存默认字号。"
           />
-          <button className="button secondary-button" onClick={onEdit}>
-            <NotebookPen size={15} />
-            {count ? "继续编辑" : "开始编排"}
-          </button>
         </div>
-      </div>
+      </div>}
       {draft && (
         <div className="arrangement-reading-draft">
-          这里包含尚未保存的修改。回到编排编辑保存后，就可以随时打开练习。
+          正在预览未保存的修改。请在「写谱」中保存编排，以便下次继续练习。
         </div>
       )}
       <div className="arrangement-reading-scroll" ref={area}>
@@ -149,33 +258,62 @@ export default function ArrangementReader({
             className="arrangement-reading-paper"
             style={{ width: zoom + "%" }}
           >
-            <ArrangementPreview
+            {active && <ArrangementPreview
               arrangement={value}
               title={score.title}
               capo={score.capo}
               position={player.position}
               lyricFontSize={readingLyricFontSize}
-            />
+              practice={{
+                from: range ? start + 1 : 0,
+                to: range ? end + 1 : 0,
+                disabled: player.playing,
+                select: selectBar,
+              }}
+            />}
           </div>
         ) : (
           <div className="empty-state">
             <BookOpen size={36} />
-            <h3>你的整份编排会展示在这里</h3>
-            <p>先从原谱识别片段，或手动添加音符与和弦。</p>
-            <button className="button primary" onClick={onEdit}>
-              开始编排
-            </button>
+            <h3>先为这份原谱添加可试听的音符</h3>
+            <p>框选一行六线谱，核对品位与拍点后加入编排。也可以直接写谱。</p>
+            <div className="practice-empty-actions">
+              <button className="button primary" onClick={onRecognize}>
+                <ScanLine size={16} />框选识别
+              </button>
+              <button className="button secondary-button" onClick={onEdit}>
+                手动写谱
+              </button>
+            </div>
           </div>
         )}
       </div>
-      <div className="arrangement-reading-transport">
+      {count > 0 && <div className="arrangement-reading-transport">
+        {player.counting && (
+          <div className="count-in-display" data-count-in={player.counting.remaining}
+            role="timer" aria-label="剩余预备拍">
+            <strong>{player.counting.remaining}</strong>
+            <div>
+              <span>预备拍 · 第 {player.counting.bar}/{countIn} 小节</span>
+              <div className="count-in-beats" aria-hidden="true">
+                {Array.from({ length: player.counting.beatsPerBar }, (_, index) => (
+                  <i key={index}
+                    data-accent={index === 0 || (value.meter === "6/8" && index === 3)}
+                    data-current={index + 1 === player.counting?.beat}
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
         <button
-          className="button primary"
-          disabled={!count || invalid}
+          className="button primary practice-main-button"
+          disabled={!player.playing && (!count || invalid)}
           onClick={() => {
             if (player.playing) player.stop();
             else {
               setScrolling(false);
+              locateBar(range?.from ?? bars[0].bar.id);
               onPlay();
               void player
                 .play()
@@ -186,16 +324,66 @@ export default function ArrangementReader({
           }}
         >
           {player.playing ? <Square size={15} /> : <Play size={15} />}{" "}
-          {player.playing ? "停止整曲试听" : "试听整份编排"}
+          {player.counting ? "取消预备拍" : player.playing ? "停止跟练" : "开始跟练"}
         </button>
         <button
           className={"button " + (loop ? "primary" : "secondary-button")}
           aria-pressed={loop}
+          disabled={player.playing}
           onClick={() => setLoop((v) => !v)}
         >
           <Repeat2 size={15} />
           循环
         </button>
+        <button type="button" className="button secondary-button"
+          disabled={player.playing}
+          aria-pressed={!!range}
+          onClick={() => {
+            setChoosingEnd(false);
+            if (range) setSelection(undefined);
+            else {
+              setSelection({ from: bars[0].bar.id, to: bars[Math.min(count-1,1)].bar.id });
+              setLoop(true);
+            }
+          }}
+        >
+          {range ? "改练整曲" : "选择小节"}
+        </button>
+        {range && <div className="practice-span">
+          <Choice label="跟练起始小节" disabled={player.playing}
+            value={range.from}
+            options={bars.map(b => ({ value: b.bar.id, label: "A · " + b.number }))}
+            onChange={from => {
+              setSelection({ from, to: bars.findIndex(b => b.bar.id === from) > end ? from : range.to });
+              setChoosingEnd(false);
+            }}
+          />
+          <span>—</span>
+          <Choice label="跟练结束小节" disabled={player.playing}
+            value={range.to}
+            options={bars.slice(start).map(b => ({ value: b.bar.id, label: "B · " + b.number }))}
+            onChange={to => { setSelection({ from: range.from, to }); setChoosingEnd(false); }}
+          />
+        </div>}
+        <div className="practice-rate">
+          <Choice label="跟练速度" value={String(rate)} disabled={player.playing}
+            onChange={v => setRate(Number(v))}
+            options={[{value:"0.5",label:"0.5×"},{value:"0.75",label:"0.75×"},{value:"1",label:"原速"}]}
+          />
+          <strong>{sounding.bpm} BPM</strong>
+        </div>
+        <Choice
+          className="practice-count-in"
+          label="预备拍"
+          value={String(countIn)}
+          disabled={player.playing}
+          onChange={v => setCountIn(Number(v) as CountInBars)}
+          options={[
+            { value: "0", label: "关闭预备拍" },
+            { value: "1", label: "预备 1 小节" },
+            { value: "2", label: "预备 2 小节" },
+          ]}
+        />
         <button
           className="button secondary-button"
           disabled={!count || player.playing}
@@ -205,7 +393,13 @@ export default function ArrangementReader({
           {scrolling ? <Pause size={15} /> : <ArrowDown size={15} />}自动滚动
         </button>
         {invalid && count > 0 && <span>请先在编辑页补齐小节时值。</span>}
-      </div>
+        {!invalid && <span className="practice-instruction">
+          {player.counting ? "听到预备拍后进入 · Esc 取消" : player.playing ? "按谱面段落反复" : range && choosingEnd
+            ? "再点小节编号设置终点" : range
+              ? "第 " + (start + 1) + "–" + (end + 1) + " 小节 · 保留段落反复"
+              : "点两个小节编号，设为练习段"}
+        </span>}
+      </div>}
     </div>
   );
 }

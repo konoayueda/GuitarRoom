@@ -2,6 +2,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { audioContext, pluck, melodyTone } from "@/lib/audio";
 import {
+  countInPlan,
+  scheduleCountInClick,
+  type CountInBars,
+  type CountInBeat,
+} from "@/lib/count-in";
+import {
   buildPlayback,
   buildPlaybackAttacks,
   tickSeconds,
@@ -26,10 +32,11 @@ export function startArrangementAudio(
   onPosition: (p: PlaybackPosition) => void,
   onEnd: () => void,
   part: PlaybackPart = "both",
+  countIn: CountInBars = 0,
+  onCountIn?: (beat: CountInBeat | null) => void,
 ) {
   const ctx = audioContext(),
-    seconds = tickSeconds(arrangement.bpm),
-    startAt = ctx.currentTime + 0.07;
+    seconds = tickSeconds(arrangement.bpm);
   const sources = new Set<AudioBufferSourceNode | OscillatorNode>();
   const notes = [
     ...(part === "vocal"
@@ -45,11 +52,22 @@ export function startArrangementAudio(
           sound: "vocal" as const,
         }))),
   ].sort((a, b) => a.startTick - b.startTick);
+  // Expanding dense arrangements can consume the entire scheduling lead time.
+  const intro = countInPlan(arrangement, countIn);
+  const introAt = ctx.currentTime + 0.07;
+  const startAt = introAt + intro.duration;
   let cursor = 0,
     pass = 0,
     last = -1,
+    shown = -1,
     frame = 0,
     closed = false;
+  function track(source: AudioBufferSourceNode | OscillatorNode) {
+    sources.add(source);
+    source.addEventListener("ended", () => sources.delete(source), {
+      once: true,
+    });
+  }
   function add(
     midi: number,
     at: number,
@@ -60,13 +78,10 @@ export function startArrangementAudio(
       sound === "vocal"
         ? melodyTone(midi, at, end)
         : pluck(midi, at, 0.26, end);
-    sources.add(source);
-    source.addEventListener("ended", () => sources.delete(source), {
-      once: true,
-    });
+    track(source);
   }
   function schedule() {
-    if (!notes.length) return;
+    if (closed || !notes.length) return;
     const now = ctx.currentTime;
     while (true) {
       if (cursor >= notes.length) {
@@ -76,7 +91,9 @@ export function startArrangementAudio(
       }
       const note = notes[cursor],
         at = startAt + (pass * plan.totalTicks + note.startTick) * seconds;
-      if (at >= now + 0.12) return;
+      // Schedule the first attack with the clicks, before the UI starts
+      // counting. All subsequent attacks retain the normal look-ahead.
+      if (at >= now + 0.12 && !(countIn && !pass && note.startTick === 0)) return;
       if (at >= now - 0.025) {
         const end = at + note.gateTicks * seconds;
         const start =
@@ -105,7 +122,21 @@ export function startArrangementAudio(
   }
   function paint() {
     if (closed) return;
-    const absolute = Math.floor((ctx.currentTime - startAt) / seconds);
+    const now = ctx.currentTime;
+    const absolute = Math.floor((now - startAt) / seconds);
+    if (absolute < 0 && countIn) {
+      const index = Math.min(
+        intro.beats.length - 1,
+        Math.max(0, Math.floor((now - introAt) / intro.interval)),
+      );
+      if (shown !== index) {
+        shown = index;
+        onCountIn?.(intro.beats[index]);
+      }
+    } else if (shown !== -1) {
+      shown = -1;
+      onCountIn?.(null);
+    }
     if (!loop && absolute >= plan.totalTicks) {
       close();
       onEnd();
@@ -126,8 +157,20 @@ export function startArrangementAudio(
     }
     frame = requestAnimationFrame(paint);
   }
-  schedule();
-  frame = requestAnimationFrame(paint);
+  try {
+    intro.beats.forEach(({ accent }, index) => {
+      track(scheduleCountInClick(ctx, introAt + index * intro.interval, accent));
+    });
+    schedule();
+    if (countIn) {
+      shown = 0;
+      onCountIn?.(intro.beats[0]);
+    }
+    frame = requestAnimationFrame(paint);
+  } catch (error) {
+    close();
+    throw error;
+  }
   return close;
 }
 export function useArrangementPlayer(
@@ -138,8 +181,10 @@ export function useArrangementPlayer(
   loop: boolean,
   stopWhen = false,
   part: PlaybackPart = "both",
+  countIn: CountInBars = 0,
 ) {
   const [playing, setPlaying] = useState(false),
+    [counting, setCounting] = useState<CountInBeat | null>(null),
     [position, setPosition] = useState<PlaybackPosition | null>(null);
   const dispose = useRef<(() => void) | null>(null),
     generation = useRef(0);
@@ -148,6 +193,7 @@ export function useArrangementPlayer(
     dispose.current?.();
     dispose.current = null;
     setPlaying(false);
+    setCounting(null);
     setPosition(null);
   }, []);
   useEffect(() => {
@@ -161,7 +207,7 @@ export function useArrangementPlayer(
       dispose.current?.();
       dispose.current = null;
     };
-  }, [arrangement, capo, active, range?.from, range?.to, loop, part, stop]);
+  }, [arrangement, capo, active, range?.from, range?.to, loop, part, countIn, stop]);
   useEffect(() => {
     // Starting the metronome stops any independently scheduled arrangement audio.
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -174,7 +220,6 @@ export function useArrangementPlayer(
     if (!plan.totalTicks || !active) return;
     await audioContext().resume();
     if (run !== generation.current) return;
-    setPlaying(true);
     dispose.current = startArrangementAudio(
       plan,
       arrangement,
@@ -184,10 +229,14 @@ export function useArrangementPlayer(
       () => {
         dispose.current = null;
         setPlaying(false);
+        setCounting(null);
         setPosition(null);
       },
       part,
+      countIn,
+      setCounting,
     );
+    setPlaying(true);
   }
-  return { playing, position, play, stop };
+  return { playing, counting, position, play, stop };
 }

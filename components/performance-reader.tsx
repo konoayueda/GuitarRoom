@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   Play,
@@ -10,6 +10,9 @@ import {
   Monitor,
   ChevronDown,
   ChevronUp,
+  Repeat2,
+  Undo2,
+  X,
 } from "lucide-react";
 import {
   Dialog,
@@ -21,10 +24,19 @@ import { Slider as SliderPrimitive } from "radix-ui";
 import { Choice } from "./room-controls";
 import ScoreCanvas from "./score-canvas";
 import { pageUrl, type Score, type ScorePage } from "@/lib/models";
+import { rememberPractice, type PracticePosition } from "@/lib/practice-position";
+import {
+  matchingSegment, segmentProblem, spanLabel, type PageAnchor,
+  type PracticeSegment, type PracticeSpan, type SaveSegments,
+} from "@/lib/practice-segments";
+import { advanceScroll, loopRange, markerTop, paperFraction } from "@/lib/performance-loop";
+import PracticeSegments from "./practice-segments";
 
 type Position = { pageId: string; fraction: number };
 type Preferences = Position & { speed: number; zoom: string; delay: string };
 type PageState = "loading" | "ready" | "error";
+type OriginalSpan = Extract<PracticeSpan, { mode: "score" }>;
+type Point = "A" | "B";
 const preferenceKey = (id: string) => "xianjian:performance:" + id;
 function loadPreferences(score: Score, initialPage: number): Preferences {
   const defaults = {
@@ -65,12 +77,17 @@ function PerformancePage({
   aspect,
   root,
   onState,
+  a, b, marking, onMark,
 }: {
   page: ScorePage;
   index: number;
   aspect: number;
   root: React.RefObject<HTMLDivElement | null>;
   onState: (id: string, state: PageState) => void;
+  a?: PageAnchor;
+  b?: PageAnchor;
+  marking?: Point;
+  onMark: (anchor: PageAnchor) => void;
 }) {
   const ref = useRef<HTMLElement>(null);
   const [near, setNear] = useState(false);
@@ -111,6 +128,36 @@ function PerformancePage({
         ) : (
           <div className="canvas-message">第 {index + 1} 页</div>
         )}
+        {marking && near && (
+          <button
+            className="performance-pick"
+            aria-label={`在第 ${index + 1} 页标记 ${marking} 点`}
+            onClick={(event) => {
+              const bounds = event.currentTarget.getBoundingClientRect();
+              const area = root.current!.getBoundingClientRect();
+              // Keyboard activation uses the center of the visible paper.
+              const y = event.detail === 0
+                ? (Math.max(bounds.top, area.top) + Math.min(bounds.bottom, area.bottom)) / 2
+                : event.clientY;
+              onMark({
+                pageId: page.id, rotation: page.rotation,
+                fraction: paperFraction(y, bounds),
+              });
+            }}
+          />
+        )}
+        {[a, b].map((point, i) => point?.pageId === page.id && (
+          <div
+            key={i}
+            className="performance-marker"
+            data-point={i ? "B" : "A"}
+            style={{ top: point.fraction * 100 + "%" }}
+          >
+            <span style={{ transform: point.fraction > 0.5 ? "translateY(-100%)" : undefined }}>
+              {i ? "B" : "A"}
+            </span>
+          </div>
+        ))}
       </div>
     </section>
   );
@@ -119,15 +166,39 @@ export default function PerformanceReader({
   score,
   initialPage,
   onClose,
+  onSaveSegments,
+  resume,
 }: {
   score: Score;
   initialPage: number;
   onClose: (page: number) => void;
+  onSaveSegments: SaveSegments;
+  resume?: PracticePosition;
 }) {
-  const [preferences] = useState(() => loadPreferences(score, initialPage));
+  const [initial] = useState(() => {
+    const original = resume?.original;
+    const problem = original && segmentProblem(score, original);
+    return { original: problem ? undefined : original, problem };
+  });
+  const [preferences] = useState(() => {
+    const saved = loadPreferences(score, initialPage);
+    if (!initial.original) return saved;
+    const { a, speed, zoom, delay } = initial.original;
+    return { ...saved, pageId: a.pageId, fraction: a.fraction, speed, zoom, delay };
+  });
   const [speed, setSpeed] = useState(preferences.speed);
   const [zoom, setZoom] = useState(preferences.zoom);
   const [delay, setDelay] = useState(preferences.delay);
+  const [a, setA] = useState<PageAnchor | undefined>(initial.original?.a);
+  const [b, setB] = useState<PageAnchor | undefined>(initial.original?.b);
+  const [loop, setLoop] = useState(!!initial.original?.loop);
+  const [preferredId, setPreferredId] = useState(resume?.segmentId);
+  const [marking, setMarking] = useState<Point>();
+  const span = useMemo<OriginalSpan | undefined>(() =>
+    a && b ? { mode: "score", a, b, speed, zoom, delay, loop } : undefined,
+  [a, b, speed, zoom, delay, loop]);
+  const problem = span && segmentProblem(score, span);
+  const activeLoop = !problem && span?.loop ? span : undefined;
   const [aspects, setAspects] = useState<number[]>([]);
   const [loaded, setLoaded] = useState(0);
   const [loadError, setLoadError] = useState("");
@@ -137,8 +208,18 @@ export default function PerformanceReader({
   );
   const [startPage, setStartPage] = useState(current);
   const [running, setRunning] = useState(false);
+  useEffect(() => {
+    if (running && score.pages[current] && !problem) {
+      rememberPractice(score, {
+        mode: "score", performance: true, pageId: score.pages[current].id,
+        original: span, segmentId: matchingSegment(score, span, preferredId)?.id,
+      });
+    }
+  }, [score, current, running, span, problem, preferredId]);
   const [countdown, setCountdown] = useState<number | null>(null);
-  const [message, setMessage] = useState("选好起点，留几秒把双手放回琴上");
+  const [message, setMessage] = useState(
+    initial.problem || (initial.original ? "已回到 A 点，点击开始滚动" : "选好起点，留几秒把双手放回琴上"),
+  );
   const [wake, setWake] = useState("正在尝试保持屏幕常亮");
   const [fullscreen, setFullscreen] = useState(false);
   const viewport = useRef<HTMLDivElement>(null);
@@ -174,6 +255,22 @@ export default function PerformanceReader({
       area.scrollTop
     );
   }, []);
+  const papers = useCallback(
+    () => getPages().map((page) => {
+      const paper = page.querySelector<HTMLElement>(".performance-paper")!;
+      return {
+        pageId: page.dataset.performancePage!,
+        top: topOf(paper),
+        height: paper.getBoundingClientRect().height,
+      };
+    }),
+    [getPages, topOf],
+  );
+  const seekAnchor = useCallback((anchor: PageAnchor) => {
+    const offset = markerTop(papers(), anchor);
+    if (offset !== undefined && viewport.current)
+      viewport.current.scrollTop = offset;
+  }, [papers]);
   const seek = useCallback(
     (p: Position) => {
       const area = viewport.current,
@@ -269,7 +366,8 @@ export default function PerformanceReader({
     if (!aspects.length) return;
     const area = viewport.current!;
     if (!restored.current) {
-      seek(position.current);
+      if (initial.original) seekAnchor(initial.original.a);
+      else seek(position.current);
       restored.current = true;
     }
     let frame = 0,
@@ -308,7 +406,7 @@ export default function PerformanceReader({
       clearTimeout(timer);
       area.removeEventListener("scroll", onScroll);
     };
-  }, [aspects, getPages, score.pages, seek, topOf]);
+  }, [aspects, getPages, initial, score.pages, seek, seekAnchor, topOf]);
 
   useEffect(() => {
     if (countdown === null) return;
@@ -326,47 +424,65 @@ export default function PerformanceReader({
       pause();
       return;
     }
-    if (!aspects.length) return;
+    if (!aspects.length || problem) return;
+    setMarking(undefined);
     const area = viewport.current!;
-    if (area.scrollHeight - area.clientHeight - area.scrollTop <= 1) {
+    if (activeLoop) {
+      const range = loopRange(papers(), activeLoop.a, activeLoop.b);
+      if (!range) {
+        pause("无法定位练习段，请重新选点。");
+        return;
+      }
+      if (area.scrollTop < range.start || area.scrollTop >= range.end)
+        area.scrollTop = range.start;
+    } else if (area.scrollHeight - area.clientHeight - area.scrollTop <= 1) {
       setMessage("已到谱尾 · 可回到起始页再练一次");
       return;
     }
     if (Number(delay)) setCountdown(Number(delay));
     else setRunning(true);
     setMessage("自动滚动中 · 空格暂停");
-  }, [running, countdown, pause, aspects.length, delay]);
+  }, [running, countdown, pause, aspects.length, delay, activeLoop, problem, papers]);
 
   useEffect(() => {
     if (!running) return;
     const area = viewport.current!;
+    const range = activeLoop && loopRange(papers(), activeLoop.a, activeLoop.b);
+    // Width, zoom and page aspect ratios stay fixed while playing. A resize
+    // pauses playback and the following start measures the new paper bounds.
+    const pages = getPages().map((el) => ({
+      id: el.dataset.performancePage!,
+      top: topOf(el),
+      height: el.getBoundingClientRect().height,
+    }));
     let frame = 0,
       last = performance.now(),
       preciseTop = area.scrollTop;
     let waiting = false;
     const tick = (now: number) => {
-      const delta = Math.min(80, now - last);
+      if (problem || (activeLoop && !range)) {
+        pause(problem || "无法定位练习段，请重新选点。");
+        return;
+      }
+      const motion = advanceScroll(
+        preciseTop, now - last, speed, area.scrollHeight - area.clientHeight, range,
+      );
       last = now;
-      const next = preciseTop + (delta * speed) / 1000;
-      const needed = getPages().filter((el) => {
-        const top = topOf(el);
-        return top < next + area.clientHeight && top + el.offsetHeight > next;
-      });
-      if (
-        needed.some(
-          (el) =>
-            pageStates.current.get(el.dataset.performancePage!) === "error",
-        )
-      ) {
+      const next = motion.top;
+      // A may be outside the lazy render window. Move there once to mount
+      // its canvas, then hold the floating-point cursor until it is ready.
+      if (motion.wrapped) {
+        preciseTop = next;
+        area.scrollTop = next;
+      }
+      const needed = pages.filter(
+        (p) => p.top < next + area.clientHeight && p.top + p.height > next,
+      );
+      if (needed.some((p) => pageStates.current.get(p.id) === "error")) {
         pause("页面加载失败，重试这一页后再继续");
         return;
       }
-      if (
-        needed.some(
-          (el) =>
-            pageStates.current.get(el.dataset.performancePage!) !== "ready",
-        )
-      ) {
+      if (needed.some((p) => pageStates.current.get(p.id) !== "ready")) {
         if (!waiting) {
           setMessage("正在展开后续页面，准备好后继续滚动…");
           waiting = true;
@@ -378,7 +494,7 @@ export default function PerformanceReader({
         }
         preciseTop = next;
         area.scrollTop = preciseTop;
-        if (area.scrollTop >= area.scrollHeight - area.clientHeight - 1) {
+        if (motion.done) {
           pause("已到谱尾 · 这一遍练习完成");
           return;
         }
@@ -387,7 +503,7 @@ export default function PerformanceReader({
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [running, speed, getPages, pause, topOf]);
+  }, [running, speed, getPages, pause, topOf, activeLoop, papers, problem]);
 
   useEffect(() => {
     let disposed = false,
@@ -462,7 +578,7 @@ export default function PerformanceReader({
       const target = event.target as HTMLElement;
       if (
         target.closest(
-          "input,textarea,select,[contenteditable=true],[role=combobox],[role=listbox],[role=slider],[role=menu]",
+          "input,textarea,select,[contenteditable=true],[role=combobox],[role=listbox],[role=slider],[role=menu],[data-segment-dialog]",
         )
       )
         return;
@@ -492,6 +608,61 @@ export default function PerformanceReader({
     seek({ pageId: score.pages[index].id, fraction: 0 });
     setCurrent(index);
   }
+  function mark(point: Point) {
+    setMarking(marking === point ? undefined : point);
+    pause(marking === point ? "已取消选点" : "请在谱面上点选 " + point + " 点");
+  }
+  function place(anchor: PageAnchor) {
+    if (!marking) return;
+    setMarking(undefined);
+    const start = marking === "A" ? anchor : a;
+    const end = marking === "B" ? anchor : b;
+    if (!start) return;
+    if (end) {
+      const issue = segmentProblem(score, { mode: "score", a: start, b: end, speed, zoom, delay, loop: true });
+      if (issue) return pause(issue);
+    }
+    setA(start);
+    setB(end);
+    setLoop(!!end);
+    if (end) {
+      pause("已开启 A/B 循环，点击开始滚动");
+      requestAnimationFrame(() => seekAnchor(start));
+    } else {
+      pause("已标记 A 点，滚动到结束位置后设置 B 点");
+    }
+  }
+  function applySegment(segment: PracticeSegment) {
+    if (segment.mode !== "score") return;
+    const issue = segmentProblem(score, segment);
+    if (issue) return pause(issue);
+    pause("已定位到「" + segment.name + "」，点击开始滚动");
+    setMarking(undefined);
+    setA(segment.a);
+    setB(segment.b);
+    setPreferredId(segment.id);
+    setLoop(segment.loop);
+    setSpeed(segment.speed);
+    setZoom(segment.zoom);
+    setDelay(segment.delay);
+    setStartPage(score.pages.findIndex((p) => p.id === segment.a.pageId));
+    requestAnimationFrame(() => seekAnchor(segment.a));
+  }
+  function toggleLoop() {
+    if (!a || !b || problem) return;
+    setMarking(undefined);
+    pause(loop ? "已关闭循环，将继续整份滚谱" : "已开启 A/B 循环，点击开始滚动");
+    setLoop(!loop);
+    if (!loop) requestAnimationFrame(() => seekAnchor(a));
+  }
+  function clearLoop() {
+    pause("已清除 A/B 选点，点击继续滚动");
+    setA(undefined);
+    setB(undefined);
+    setLoop(false);
+    setMarking(undefined);
+  }
+  const ready = !!aspects.length && !loadError;
   async function toggleFullscreen() {
     try {
       if (document.fullscreenElement) await document.exitFullscreen();
@@ -517,6 +688,13 @@ export default function PerformanceReader({
       <DialogContent
         className="performance-reader top-0 left-0 translate-x-0 translate-y-0"
         showCloseButton={false}
+        onEscapeKeyDown={(event) => {
+          if (marking) {
+            event.preventDefault();
+            setMarking(undefined);
+            pause("已取消选点");
+          }
+        }}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           viewport.current?.focus();
@@ -584,6 +762,71 @@ export default function PerformanceReader({
               { value: "5", label: "准备 5 秒" },
             ]}
           />
+          <div className="performance-loop-tools" role="group" aria-label="原谱练习段">
+            {(["A", "B"] as const).map((point) => {
+              const anchor = point === "A" ? a : b;
+              const pageNumber = anchor && score.pages.findIndex((p) => p.id === anchor.pageId) + 1;
+              const hint = pageNumber && anchor
+                ? "第 " + pageNumber + " 页 " + Math.round(anchor.fraction * 100) + "%"
+                : "点击按钮后，在原谱上选择位置";
+              return (
+                <button key={point}
+                  className="performance-point"
+                  data-marked={!!anchor}
+                  disabled={!ready || (point === "B" && !a)}
+                  aria-label={`设置 ${point} 点`}
+                  title={`设置 ${point} 点 · ${hint}`}
+                  aria-pressed={marking === point}
+                  onClick={() => mark(point)}
+                >
+                  <b>{point}</b>
+                  <span>{pageNumber ? pageNumber + " 页" : point === "A" ? "起点" : "终点"}</span>
+                </button>
+              );
+            })}
+            <button
+              disabled={!ready || !a || !!problem}
+              aria-label="回到 A 点"
+              title="回到 A 点"
+              onClick={() => {
+                setMarking(undefined);
+                pause("已回到 A 点，点击开始滚动");
+                if (a) seekAnchor(a);
+              }}
+            >
+              <Undo2 size={17} /> A
+            </button>
+            <button
+              className="performance-loop-toggle"
+              disabled={!ready || !span || !!problem}
+              aria-label="A/B 循环"
+              title={loop ? "关闭 A/B 循环" : "开启 A/B 循环"}
+              aria-pressed={!!activeLoop}
+              onClick={toggleLoop}
+            >
+              <Repeat2 size={17} />
+              <span>{loop ? "循环中" : "循环"}</span>
+            </button>
+            <button
+              disabled={!a && !marking}
+              onClick={clearLoop}
+              title="清除 A/B 选点"
+              aria-label="清除 A/B"
+            >
+              <X size={17} />
+            </button>
+            <PracticeSegments
+              score={score}
+              mode="score"
+              preferredId={preferredId}
+              span={problem ? undefined : span}
+              onApply={applySegment}
+              onSave={onSaveSegments}
+              disabled={!ready}
+              onOpen={() => { setMarking(undefined); pause(); }}
+              hint={problem ?? "先点击 A 起点、B 终点，在谱面上各选一处。"}
+            />
+          </div>
           <span className="performance-wake">
             <Monitor size={14} />
             {wake}
@@ -595,8 +838,9 @@ export default function PerformanceReader({
             ref={viewport}
             tabIndex={0}
             aria-label="连续原谱"
-            onWheel={() => pause()}
-            onPointerDown={() => pause()}
+            data-loop-space={!!a && (!running || !!activeLoop)}
+            onWheel={() => { if (!marking) pause(); }}
+            onPointerDown={() => { if (!marking) pause(); }}
           >
             {loadError ? (
               <div className="performance-loading" role="alert">
@@ -631,6 +875,10 @@ export default function PerformanceReader({
                     aspect={aspects[i]}
                     root={viewport}
                     onState={recordState}
+                    a={a}
+                    b={b}
+                    marking={marking}
+                    onMark={place}
                   />
                 ))}
                 <div className="performance-end">
@@ -639,6 +887,12 @@ export default function PerformanceReader({
               </div>
             )}
           </div>
+          {marking && (
+            <div className="performance-pick-tip" role="status">
+              在谱面上点选 {marking} {marking === "A" ? "起点" : "终点"}
+              <button type="button" onClick={() => mark(marking)}>取消选点</button>
+            </div>
+          )}
           {countdown !== null && (
             <div className="performance-countdown" role="status">
               <strong>{countdown}</strong>
@@ -656,7 +910,7 @@ export default function PerformanceReader({
           <div className="performance-main-controls">
             <button
               className="button primary performance-play"
-              disabled={!aspects.length || Boolean(loadError)}
+              disabled={!ready || !!problem}
               onClick={() => {
                 toggle();
                 viewport.current?.focus();
@@ -690,7 +944,7 @@ export default function PerformanceReader({
             </button>
             <div className="performance-speed">
               <span>
-                滚动速度 <strong>{speed}</strong>
+                滚动速度 <strong>{speed}</strong> px/s
               </span>
               <SliderPrimitive.Root
                 className="performance-speed-slider"
@@ -729,8 +983,8 @@ export default function PerformanceReader({
             </div>
           </div>
           <div className="performance-status">
-            <span role="status">{message}</span>
-            <span>空格暂停 / 继续 · 方向键移谱 · 拖动即暂停</span>
+            <span role="status">{problem ?? message}</span>
+            <span>{span && !problem ? spanLabel(score, span) : "空格暂停 / 继续 · 方向键移谱 · 拖动即暂停"}</span>
           </div>
         </footer>
       </DialogContent>

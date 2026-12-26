@@ -29,12 +29,16 @@ import {
   RotateCcw,
   Scissors,
   ScanLine,
+  Undo2,
+  Redo2,
+  Settings2,
   ChevronLeft,
   ChevronRight,
 } from "lucide-react";
 import ScoreNoteTools from "./score-note-tools";
 import { ScoreStrokeTools } from "./score-stroke-tools";
 import { initialArrangementForScore } from "@/lib/score-key";
+import { changeArrangementMeter } from "@/lib/arrangement-meter";
 import { ScoreContextMenu, type ScoreMenuEntry } from "./score-context-menu";
 import VocalTools from "./vocal-tools";
 import VocalRhythmTools from "./vocal-rhythm-tools";
@@ -119,6 +123,7 @@ import ArrangementPreview, {
   type ScoreContextTarget,
 } from "./arrangement-preview";
 import { toast } from "sonner";
+import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 
 export type ArrangementEditorHandle = {
   appendRecognition: (draft: RecognitionDraft) => void;
@@ -1389,6 +1394,31 @@ export default function ArrangementEditor({
         ?.scrollIntoView({ block: "nearest", behavior: "smooth" }),
     );
   }
+  function changeMeter(meter: Arrangement["meter"]) {
+    if (locked || meter === value.meter) return;
+    const result = changeArrangementMeter(value, meter);
+    if (!result.ok) {
+      toast.error(result.message);
+      revealBar(result.barId);
+      return;
+    }
+    change(result.arrangement, false, true);
+    const size = barTicks(meter);
+    if (size >= limit) return;
+    // The cursor or the selection anchor can be in removed trailing silence.
+    const retained = listBars(result.arrangement)
+      .find(({ bar }) => bar.id === selected.barId)
+      ?.bar.events.find((item) => item.id === selected.eventId);
+    if (chosen && (!retained || (selected.tick ?? 0) >= retained.durationTicks))
+      setSelected({
+        barId: chosen.bar.id,
+        eventId: chosen.bar.events[0].id,
+      });
+    if (vocalCursor.tick >= size) setVocalCursor({ ...vocalCursor, tick: 0 });
+    if (lyricCursor.tick >= size) setLyricCursor({ ...lyricCursor, tick: 0 });
+    setAnchor(null);
+    setRangeMode(false);
+  }
   function barAction(
     barId: string,
     action: "copy" | "insert" | "delete" | "left" | "right",
@@ -1441,8 +1471,7 @@ export default function ArrangementEditor({
       await onSave(value, score.arrangement);
       onDraft(undefined, value);
       toast.success("编排已保存", {
-        description: "可在「编排阅读」中查看整份谱面并练习。",
-        action: { label: "阅读编排", onClick: onRead },
+        action: { label: "去跟练", onClick: onRead },
       });
     } catch (e) {
       toast.error((e as Error).message);
@@ -2297,7 +2326,7 @@ export default function ArrangementEditor({
           menuItem(
             "meter-" + meter.replace("/", "-"),
             meter,
-            () => change({ ...value, meter }),
+            () => changeMeter(meter),
             false,
             value.meter === meter,
           ),
@@ -2432,114 +2461,7 @@ export default function ArrangementEditor({
         }
         onCloseAutoFocus={focusAfterChordPicker}
       />
-      <div className="gp-editor-header">
-        <div className="score-editor-toolbar">
-          <div className="score-editor-title">
-            <Music2 size={18} />
-            <strong>谱面编排</strong>
-            <span className="arrangement-save-state" role="status">
-              {saving ? (
-                "保存中…"
-              ) : draft ? (
-                "未保存"
-              ) : score.arrangement ? (
-                <>
-                  <Check size={13} />
-                  已保存
-                </>
-              ) : (
-                "新编排"
-              )}
-            </span>
-          </div>
-          <div className="score-editor-commands">
-            <button className="button secondary-button" onClick={onRead}>
-              <FileText size={15} />
-              阅读编排
-            </button>
-            <button
-              className="button secondary-button"
-              aria-expanded={settings}
-              onClick={() => setSettings((v) => !v)}
-            >
-              谱面设置
-            </button>
-            <button
-              className="button primary"
-              disabled={!draft || invalid || locked}
-              onClick={save}
-            >
-              <Save size={14} />
-              {saving ? "保存中…" : "保存编排"}
-            </button>
-          </div>
-        </div>
-        <fieldset
-          disabled={locked}
-          hidden={!settings}
-          className="score-global-settings"
-        >
-          <label>
-            速度
-            <span>
-              ♩ ={" "}
-              <input
-                type="number"
-                aria-label="编排速度"
-                min={30}
-                max={240}
-                value={value.bpm}
-                onChange={(e) =>
-                  change({ ...value, bpm: Number(e.target.value) })
-                }
-              />
-            </span>
-          </label>
-          <label>
-            拍号
-            <Choice
-              label="编排拍号"
-              value={value.meter}
-              onChange={(v) =>
-                change({ ...value, meter: v as Arrangement["meter"] })
-              }
-              options={["4/4", "3/4", "6/8"].map((v) => ({
-                value: v,
-                label: v,
-              }))}
-            />
-          </label>
-          <label>
-            自动伴奏音型
-            <Choice
-              label="试听音型"
-              value={value.pattern}
-              onChange={(v) =>
-                change({ ...value, pattern: v as Arrangement["pattern"] })
-              }
-              options={[
-                { value: "strum", label: "整组和弦" },
-                { value: "arpeggio", label: "八分分解" },
-              ]}
-            />
-          </label>
-          <label>
-            显示网格
-            <Choice
-              label="音符输入网格"
-              value={grid}
-              options={GRID_OPTIONS}
-              onChange={(v) => {
-                setGrid(v);
-              }}
-            />
-          </label>
-          <span className="score-capo">Capo {score.capo} · 标准调弦</span>
-          <button className="button secondary-button" onClick={onRecognize}>
-            <ScanLine size={15} />
-            从原谱识别
-          </button>
-        </fieldset>
+      <div className="gp-editor-header" data-editor-lane={lane}>
         <div
           className="score-track-tabs"
           role="group"
@@ -2548,18 +2470,18 @@ export default function ArrangementEditor({
           {(["guitar", "vocal", "lyrics"] as const).map((part) => (
             <button
               key={part}
+              aria-label={part === "guitar" ? "吉他六线谱" : part === "vocal" ? "唱音简谱" : "歌词"}
               aria-pressed={lane === part}
               disabled={locked}
               onClick={() => chooseLane(part)}
             >
               {part === "guitar"
-                ? "吉他六线谱"
+                ? "吉他"
                 : part === "vocal"
-                  ? "唱音简谱"
+                  ? "唱音"
                   : "歌词"}
             </button>
           ))}
-          <span>吉他与人声共用节拍，各自编排</span>
         </div>
         {lane === "vocal" && (
           <VocalRhythmTools
@@ -2609,34 +2531,9 @@ export default function ArrangementEditor({
               restoreFocus();
             }}
             selecting={!!anchor}
-            onUndo={undo}
-            onRedo={redo}
-            canUndo={!!history.length}
-            canRedo={!!future.length}
             onMove={(direction) => moveCursor(direction, rangeMode)}
             onProperties={() => setProperties((v) => !v)}
             properties={properties}
-            location={
-              chosen
-                ? "第 " +
-                  chosen.number +
-                  " 小节" +
-                  (currentTick !== undefined
-                    ? " · " +
-                      beatLabel(currentTick % limit, value.meter) +
-                      " · " +
-                      (6 - selected.stringIndex!) +
-                      " 弦"
-                    : " · 和弦") +
-                  (anchor && selectionSpan
-                    ? " · 已选 " +
-                      ((selectionSpan.end - selectionSpan.start) / 24)
-                        .toFixed(2)
-                        .replace(/\.?0+$/, "") +
-                      " 拍"
-                    : "")
-                : "点击谱面定位，选择时值后输入品位；跨小节自动延音"
-            }
             onHelp={() => setHelp((v) => !v)}
             help={help}
           />
@@ -2749,10 +2646,6 @@ export default function ArrangementEditor({
             onKey={(key) =>
               change({ ...value, vocalKey: key as Arrangement["vocalKey"] })
             }
-            onUndo={undo}
-            onRedo={redo}
-            canUndo={!!history.length}
-            canRedo={!!future.length}
           />
         )}
         {lane === "guitar" && (
@@ -2789,69 +2682,149 @@ export default function ArrangementEditor({
             }
           />
         )}
-        {lane === "guitar" && currentTick !== undefined && (
-          <div className="gp-fret-entry">
-            <select
-              aria-label="输入弦位"
-              value={selected.stringIndex}
-              disabled={locked}
-              onChange={(e) => {
-                const cursor = {
-                  ...selected,
-                  stringIndex: Number(e.target.value),
-                };
-                select(cursor);
-                focusCell(cursor);
-              }}
-            >
-              {[5, 4, 3, 2, 1, 0].map((n) => (
-                <option key={n} value={n}>
-                  {6 - n} 弦
-                </option>
-              ))}
-            </select>
-            <label>
-              品位
-              <input
-                aria-label="谱面品位输入"
-                inputMode="numeric"
-                value={
-                  currentNote?.marker === "cross"
-                    ? "×"
-                    : (currentNote?.fret ?? "")
-                }
-                placeholder="空位"
-                disabled={locked}
-                onChange={(e) => {
-                  const text = e.target.value;
-                  if (/^[xX×]$/.test(text)) putChordNote(selected);
-                  else if (text === "") putNote(selected, null);
-                  else if (/^\d{1,2}$/.test(text) && Number(text) <= 24)
-                    putNote(selected, Number(text));
-                }}
-              />
-            </label>
+        <div className="score-editor-toolbar">
+          <div className="editor-history">
             <button
-              disabled={locked}
-              onClick={() => {
-                putChordNote(selected);
-                restoreFocus();
-              }}
+              className="icon-button"
+              disabled={locked || !history.length}
+              aria-label="撤销编排修改"
+              title="撤销（Ctrl+Z）"
+              onClick={undo}
             >
-              × 按和弦
+              <Undo2 size={17} />
             </button>
             <button
-              disabled={locked || !currentNote}
-              onClick={() => {
-                putNote(selected, null);
-                restoreFocus();
-              }}
+              className="icon-button"
+              disabled={locked || !future.length}
+              aria-label="重做编排修改"
+              title="重做（Ctrl+Shift+Z）"
+              onClick={redo}
             >
-              清除单音
+              <Redo2 size={17} />
             </button>
-            <span>上下换弦写和音，左右移动到下一拍</span>
           </div>
-        )}
+          <Popover open={settings && active} onOpenChange={setSettings}>
+            <PopoverTrigger asChild>
+              <button
+                className="icon-button"
+                aria-label="谱面设置"
+                title="谱面设置、原谱识别与阅读"
+              >
+                <Settings2 size={18} />
+              </button>
+            </PopoverTrigger>
+            <PopoverContent
+              align="end"
+              collisionPadding={8}
+              className="editor-settings-panel"
+              aria-label="谱面设置"
+            >
+              <header>
+                <strong>谱面设置</strong>
+                <button
+                  className="icon-button"
+                  onClick={() => setSettings(false)}
+                  aria-label="关闭谱面设置"
+                >
+                  <X size={16} />
+                </button>
+              </header>
+              <fieldset
+                disabled={locked}
+                className="score-global-settings"
+              >
+                <label>
+                  速度
+                  <span>
+                    ♩ ={" "}
+                    <input
+                      type="number"
+                      aria-label="编排速度"
+                      min={30}
+                      max={240}
+                      value={value.bpm}
+                      onChange={(e) =>
+                        change({ ...value, bpm: Number(e.target.value) })
+                      }
+                    />
+                  </span>
+                </label>
+                <label>
+                  拍号
+                  <Choice
+                    label="编排拍号"
+                    value={value.meter}
+                    onChange={(v) => changeMeter(v as Arrangement["meter"])}
+                    options={["4/4", "3/4", "6/8"].map((v) => ({
+                      value: v,
+                      label: v,
+                    }))}
+                  />
+                </label>
+                <label>
+                  自动伴奏音型
+                  <Choice
+                    label="试听音型"
+                    value={value.pattern}
+                    onChange={(v) =>
+                      change({ ...value, pattern: v as Arrangement["pattern"] })
+                    }
+                    options={[
+                      { value: "strum", label: "整组和弦" },
+                      { value: "arpeggio", label: "八分分解" },
+                    ]}
+                  />
+                </label>
+                <label>
+                  显示网格
+                  <Choice
+                    label="音符输入网格"
+                    value={grid}
+                    options={GRID_OPTIONS}
+                    onChange={(v) => {
+                      setGrid(v);
+                    }}
+                  />
+                </label>
+                <span className="score-capo">Capo {score.capo} · 标准调弦</span>
+                <button className="button secondary-button" onClick={() => { setSettings(false); onRecognize(); }}>
+                  <ScanLine size={15} />
+                  从原谱识别
+                </button>
+              </fieldset>
+              <button
+                className="button secondary-button"
+                onClick={() => { setSettings(false); onRead(); }}
+              >
+                <FileText size={15} />
+                进入跟练
+              </button>
+            </PopoverContent>
+          </Popover>
+          <span className={"arrangement-save-state" + (draft ? " unsaved" : "")} role="status">
+            {saving ? "保存中…" : draft ? "未保存" : score.arrangement ? (
+              <><Check size={13} />已保存</>
+            ) : "新编排"}
+          </span>
+          <button
+            className="button primary editor-save"
+            disabled={!draft || invalid || locked}
+            onClick={save}
+            aria-label={saving ? "保存中…" : "保存编排"}
+            title={invalid ? issues[0]?.message ?? "请检查段落名称、速度或时值" : "保存编排（Ctrl+S）"}
+          >
+            <Save size={15} />
+            {saving ? "保存中" : (
+              <>
+                <span className="editor-save-long">保存编排</span>
+                <span className="editor-save-short">
+                  {!draft && score.arrangement && <span className="editor-saved-prefix">已</span>}
+                  保存
+                </span>
+              </>
+            )}
+          </button>
+        </div>
       </div>
       {!bars.length ? (
         <div className="arrangement-empty">
@@ -2880,7 +2853,7 @@ export default function ArrangementEditor({
               载入示范和弦编排
             </button>
           )}
-          <small>图片与 PDF 可在「原谱阅读」中对照。</small>
+          <small>切到「原谱」即可对照图片与 PDF。</small>
         </div>
       ) : (
         <div
@@ -3197,6 +3170,7 @@ export default function ArrangementEditor({
               </>
             )}
           </button>
+          <span className="editor-tempo" title="谱面设置中可调整速度">♩ = {value.bpm || "—"}</span>
           <div className="transport-position" aria-live="polite">
             {playingEvent ? (
               <>
@@ -3274,11 +3248,102 @@ export default function ArrangementEditor({
           {scope === "range" && plan.totalTicks === 0 && (
             <small role="alert">结束小节应在起始小节之后。</small>
           )}
-          <small>
-            {scope === "range"
-              ? "保留所选段落的播放遍数。"
-              : "按当前谱面试听 · 唱音使用合成旋律音色"}
-          </small>
+        </div>
+        <div className="editor-context">
+          <span aria-live="polite">
+            {player.playing ? "停止试听后可编辑" : lane === "guitar" ? (
+              <>
+                {chosen
+                ? "第 " +
+                  chosen.number +
+                  " 小节" +
+                  (currentTick !== undefined
+                    ? " · " +
+                      beatLabel(currentTick % limit, value.meter) +
+                      " · " +
+                      (6 - selected.stringIndex!) +
+                      " 弦"
+                    : " · 和弦") +
+                  (anchor && selectionSpan
+                    ? " · 已选 " +
+                      ((selectionSpan.end - selectionSpan.start) / 24)
+                        .toFixed(2)
+                        .replace(/\.?0+$/, "") +
+                      " 拍"
+                    : "")
+                : "点击弦格，输入品位"}
+                {" · "}{durationLabel(currentDuration)}
+              </>
+            ) : lane === "vocal" ? (
+              "1–7 输入唱音 · 0 休止 · ↑ ↓ 换八度"
+            ) : lyricMode === "layout" ? (
+              "左右拖动调整排版 · Tab 下一字"
+            ) : (
+              "调整起唱时间 · Tab 下一字"
+            )}
+          </span>
+          {lane === "guitar" && currentTick !== undefined && (
+            <div className="gp-fret-entry">
+              <select
+                aria-label="输入弦位"
+                value={selected.stringIndex}
+                disabled={locked}
+                onChange={(e) => {
+                  const cursor = {
+                    ...selected,
+                    stringIndex: Number(e.target.value),
+                  };
+                  select(cursor);
+                  focusCell(cursor);
+                }}
+              >
+                {[5, 4, 3, 2, 1, 0].map((n) => (
+                  <option key={n} value={n}>
+                    {6 - n} 弦
+                  </option>
+                ))}
+              </select>
+              <label>
+                品位
+                <input
+                  aria-label="谱面品位输入"
+                  inputMode="numeric"
+                  value={
+                    currentNote?.marker === "cross"
+                      ? "×"
+                      : (currentNote?.fret ?? "")
+                  }
+                  placeholder="空位"
+                  disabled={locked}
+                  onChange={(e) => {
+                    const text = e.target.value;
+                    if (/^[xX×]$/.test(text)) putChordNote(selected);
+                    else if (text === "") putNote(selected, null);
+                    else if (/^\d{1,2}$/.test(text) && Number(text) <= 24)
+                      putNote(selected, Number(text));
+                  }}
+                />
+              </label>
+              <button
+                disabled={locked}
+                onClick={() => {
+                  putChordNote(selected);
+                  restoreFocus();
+                }}
+              >
+                × 按和弦
+              </button>
+              <button
+                disabled={locked || !currentNote}
+                onClick={() => {
+                  putNote(selected, null);
+                  restoreFocus();
+                }}
+              >
+                清除单音
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -1456,6 +1456,33 @@ h1 {
 .notes-panel .note-heading {
   margin-top: 24px;
 }
+.note-recovery,.note-status {
+  font-size: 13px;
+  color: #665642;
+  overflow-wrap: anywhere;
+}
+.note-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.note-recovery {
+  padding: 10px;
+  background: #f2ecde;
+  border-radius: 6px;
+  margin-bottom: 10px;
+}
+.note-recovery summary { cursor: pointer; }
+.note-recovery p { white-space: pre-wrap; margin-block: 6px; }
+.note-recovery button,.note-status button {
+  background: none;
+  border: none;
+  padding: 6px 4px;
+  color: #9b4029;
+  text-decoration: underline;
+  white-space: nowrap;
+}
 .notes-panel textarea {
   min-height: 115px;
   resize: vertical;
