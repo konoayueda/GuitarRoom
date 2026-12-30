@@ -134,6 +134,9 @@ export default function ArrangementPreview({
     to: number;
     disabled: boolean;
     select: (barId: string) => void;
+    onChord?: (eventId: string) => void;
+    currentChord?: string;
+    nextChord?: string;
   };
   editing?: ScoreEditing;
   lyricFontSize?: number;
@@ -174,6 +177,8 @@ export default function ArrangementPreview({
     initialBar.current = undefined;
   }, [measuredWidth]);
   const soundingBar = position?.event.bar.bar.id;
+  const coach = !editing && practice?.onChord;
+  const diagramDisabled = editing?.locked ?? (coach ? practice?.disabled : undefined);
   useEffect(() => {
     if (soundingBar && root.current?.getClientRects().length)
       root.current
@@ -317,7 +322,8 @@ export default function ArrangementPreview({
         <p>
           {editing
             ? "点击定位 · 吉他与唱音分别写谱 · 歌词可关联唱音或独立起唱 · 时间与排版分开调整"
-            : "× 按和弦拨弦 · 数字指定品位（相对变调夹）· 悬停查看符号说明"}
+            : "× 按和弦拨弦 · 数字指定品位（相对变调夹）· " +
+              (coach && !practice?.disabled ? "点和弦图查看换指" : "悬停查看符号说明")}
         </p>
       </header>
       {!arrangement.sections.length ? (
@@ -1488,69 +1494,71 @@ export default function ArrangementPreview({
                                       </g>
                                     );
                                   })}
-                                  {diagrams.map((diagram) => (
-                                    <g
-                                      key={diagram.eventId}
-                                      className="score-diagram-target"
-                                      data-score-chord-event={diagram.eventId}
-                                      {...symbolHelp(
-                                        "和弦指型 · " + diagram.chord.name,
-                                        "竖线从左到右是 6 弦到 1 弦，横格是品位。黑点表示按弦，空心圈表示空弦，图上的 × 表示不弹。" +
-                                          (editing
-                                            ? "点击可编辑当前和弦。"
-                                            : ""),
-                                        5,
-                                      )}
-                                      role={editing ? "button" : undefined}
-                                      tabIndex={
-                                        editing && !editing.locked
-                                          ? 0
-                                          : undefined
-                                      }
-                                      aria-label={
-                                        (editing ? "编辑和弦 " : "和弦 ") +
-                                        diagram.chord.name
-                                      }
-                                      aria-disabled={editing?.locked}
-                                      onClick={() => {
-                                        if (editing && !editing.locked)
-                                          editing.onSelect({
-                                            barId: bar.id,
-                                            eventId: diagram.eventId,
-                                          });
-                                        else
-                                          onSelect?.(bar.id, diagram.eventId);
-                                      }}
-                                      onKeyDown={(e) => {
-                                        if (
-                                          editing &&
-                                          !editing.locked &&
-                                          (e.key === "Enter" || e.key === " ")
-                                        ) {
-                                          e.preventDefault();
-                                          e.stopPropagation();
-                                          editing.onSelect({
-                                            barId: bar.id,
-                                            eventId: diagram.eventId,
-                                          });
+                                  {diagrams.map((diagram) => {
+                                    const cue =
+                                      practice?.currentChord && diagram.eventIds.includes(practice.currentChord)
+                                      ? "current"
+                                      : practice?.nextChord && diagram.eventIds.includes(practice.nextChord)
+                                        ? "next"
+                                        : undefined;
+                                    const activate = () => {
+                                      if (diagramDisabled) return;
+                                      if (editing)
+                                        editing.onSelect({ barId: bar.id, eventId: diagram.eventId });
+                                      else if (coach) coach(diagram.eventId);
+                                      else onSelect?.(bar.id, diagram.eventId);
+                                    };
+                                    return (
+                                      <g
+                                        key={diagram.eventId}
+                                        className="score-diagram-target"
+                                        data-score-chord-event={diagram.eventId}
+                                        data-coach-chord={cue}
+                                        {...symbolHelp(
+                                          "和弦指型 · " + diagram.chord.name,
+                                          "竖线从左到右是 6 弦到 1 弦，横格是品位。黑点表示按弦，空心圈表示空弦，图上的 × 表示不弹。" +
+                                            (editing
+                                              ? "点击可编辑当前和弦。"
+                                              : coach && !diagramDisabled
+                                                ? "点击查看换指指导。"
+                                                : ""),
+                                          5,
+                                        )}
+                                        role={editing || coach ? "button" : undefined}
+                                        tabIndex={(editing || coach) && !diagramDisabled ? 0 : undefined}
+                                        aria-label={
+                                          coach
+                                            ? `第 ${barNumber} 小节 ${beatLabel(diagram.tick, arrangement.meter)} ${diagram.chord.name} 换指指导` +
+                                              (cue === "current" ? "，当前和弦" : cue === "next" ? "，下一个和弦" : "")
+                                            : (editing ? "编辑和弦 " : "和弦 ") + diagram.chord.name
                                         }
-                                      }}
-                                    >
-                                      <rect
-                                        className="score-diagram-hit"
-                                        x={diagram.left}
-                                        y={-chordSpace + diagram.row * 104 + 6}
-                                        width="84"
-                                        height="96"
-                                        fill="transparent"
-                                      />
-                                      <ScoreChordDiagram
-                                        chord={diagram.chord}
-                                        x={diagram.left}
-                                        y={-chordSpace + diagram.row * 104 + 6}
-                                      />
-                                    </g>
-                                  ))}
+                                        aria-disabled={diagramDisabled}
+                                        onClick={activate}
+                                        onKeyDown={(e) => {
+                                          if ((editing || coach) && (e.key === "Enter" || e.key === " ")) {
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                            if (!e.repeat) activate();
+                                          }
+                                        }}
+                                      >
+                                        <rect
+                                          className="score-diagram-hit"
+                                          rx={practice ? 7 : undefined}
+                                          x={diagram.left}
+                                          y={-chordSpace + diagram.row * 104 + 6}
+                                          width="84"
+                                          height="96"
+                                          fill="transparent"
+                                        />
+                                        <ScoreChordDiagram
+                                          chord={diagram.chord}
+                                          x={diagram.left}
+                                          y={-chordSpace + diagram.row * 104 + 6}
+                                        />
+                                      </g>
+                                    );
+                                  })}
                                   {showVocal && (
                                     <VocalNotation
                                       bar={bar}
@@ -1980,6 +1988,8 @@ function layoutBar(
   const chordRows: number[] = [];
   const diagrams: {
     eventId: string;
+    eventIds: string[];
+    tick: number;
     chord: NonNullable<(typeof bar.events)[number]["chord"]>;
     left: number;
     row: number;
@@ -1988,7 +1998,7 @@ function layoutBar(
     previousChord = "";
   for (const e of bar.events) {
     const signature = e.chord
-      ? e.chord.name + ":" + e.chord.frets.join(",")
+      ? e.chord.name + ":" + e.chord.frets.join(",") + ":" + e.chord.fingers.join(",")
       : "";
     if (e.chord && signature !== previousChord) {
       const left = Math.max(
@@ -1998,7 +2008,17 @@ function layoutBar(
       let row = chordRows.findIndex((end) => end + 8 <= left);
       if (row < 0) row = chordRows.length;
       chordRows[row] = left + 84;
-      diagrams.push({ eventId: e.id, chord: e.chord, left, row });
+      diagrams.push({
+        eventId: e.id,
+        eventIds: [e.id],
+        tick: harmonyTick,
+        chord: e.chord,
+        left,
+        row,
+      });
+    } else if (e.chord) {
+      // Repeated attacks share a printed shape but have distinct playback IDs.
+      diagrams[diagrams.length - 1].eventIds.push(e.id);
     }
     previousChord = signature;
     harmonyTick += e.durationTicks;

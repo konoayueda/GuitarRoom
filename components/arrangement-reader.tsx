@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import {
   BookOpen,
   ScanLine,
@@ -9,11 +9,14 @@ import {
   ArrowDown,
   Pause,
   Check,
+  Hand,
+  Undo2,
 } from "lucide-react";
 import { Choice } from "./room-controls";
 import ArrangementPreview from "./arrangement-preview";
 import LyricFontSizeControl from "./lyric-font-size-control";
-import { useArrangementPlayer } from "./arrangement-player";
+import { useGuidedPlayer } from "@/hooks/use-guided-player";
+import ChordCoach from "./chord-coach";
 import PracticeSegments from "./practice-segments";
 import type { CountInBars } from "@/lib/count-in";
 import {
@@ -79,7 +82,6 @@ export default function ArrangementReader({
   const start = bars.findIndex(b => b.bar.id === selection?.from);
   const end = bars.findIndex(b => b.bar.id === selection?.to);
   const range = start >= 0 && end >= start ? selection : undefined;
-  const sounding = useMemo(() => ({ ...value, bpm: value.bpm * rate }), [value, rate]);
   function selectBar(id: string) {
     if (!range || !choosingEnd) {
       setSelection({ from: id, to: id });
@@ -100,19 +102,21 @@ export default function ArrangementReader({
   const readingLyricFontSize =
     lyricFontOverride.scoreId === score.id ? lyricFontOverride.size : undefined;
   const area = useRef<HTMLDivElement>(null);
-  const player = useArrangementPlayer(
-    sounding,
-    score.capo,
-    active,
-    range,
-    loop,
-    stopPlayback,
-    part,
-    countIn,
-  );
+  const guide = useGuidedPlayer({
+    value, capo: score.capo, active, range, loop, stopPlayback,
+    settings: { part, rate, countIn },
+    locateBar,
+    onStart() {
+      setScrolling(false);
+      setChoosingEnd(false);
+      onPlay();
+    },
+  });
+  const { player, drill, current } = guide;
   const invalid = useMemo(() =>
     arrangementProblems(value).length > 0 ||
     !arrangementSchema.safeParse(value).success, [value]);
+  const coachVisible = active && !invalid && guide.show;
   const span = useMemo<PracticeSpan | undefined>(() =>
     !draft && !invalid && range
       ? { mode: "read", ...range, example, loop, rate, part, countIn }
@@ -145,19 +149,23 @@ export default function ArrangementReader({
   }
   if (!active && scrolling) setScrolling(false);
   useEffect(() => {
-    if (active && player.playing && !player.counting && !draft) {
+    if (active && guide.practicing && !draft && !drill) {
       const segmentId = matchingSegment(score, span, preferredId)?.id;
       rememberPractice(score, {
         mode: "read", ...range, rate, loop, part, example, countIn, segmentId,
       });
     }
-  }, [active, player.playing, player.counting, score, draft, example, range, rate, loop, part, countIn, span, preferredId]);
+  }, [active, guide.practicing, score, draft, drill, example, range, rate, loop, part, countIn, span, preferredId]);
   const stop = player.stop;
+  const escape = useEffectEvent(() => {
+    guide.stopHere();
+    guide.panel.setExpanded(false);
+  });
   useEffect(() => {
     if (!active) return;
     const visibility = () => { if (document.hidden) stop(); };
     const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) stop();
+      if (event.key === "Escape" && !event.defaultPrevented) escape();
     };
     window.addEventListener("blur", stop);
     window.addEventListener("pagehide", stop);
@@ -187,7 +195,7 @@ export default function ArrangementReader({
     return () => cancelAnimationFrame(frame);
   }, [active, scrolling, player.playing]);
   return (
-    <div className="arrangement-reading-workspace">
+    <div className="arrangement-reading-workspace" data-drill={!!drill}>
       {count > 0 && <div className="arrangement-reading-toolbar">
         <div className="arrangement-reading-status">
           <BookOpen size={18} />
@@ -205,7 +213,7 @@ export default function ArrangementReader({
               "尚未编排"
             )}
           </span>
-          <PracticeSegments
+          {!drill && <PracticeSegments
             score={score}
             mode="read"
             preferredId={preferredId}
@@ -215,14 +223,18 @@ export default function ArrangementReader({
             onSave={onSaveSegments}
             disabled={player.playing || !!draft}
             hint={hint}
-          />
+          />}
+          {!invalid && <button className="coach-toggle" type="button"
+            aria-pressed={guide.show} aria-label="换指指导" onClick={guide.toggle}>
+            <Hand size={15} />换指<span>指导</span>
+          </button>}
         </div>
         <div className="tool-group">
           <Choice
             label="编排阅读试听声部"
-            value={part}
+            value={current.part}
             disabled={player.playing}
-            onChange={(v) => setPart(v as typeof part)}
+            onChange={(v) => drill ? guide.adjustDrill({ part: v as typeof part }) : setPart(v as typeof part)}
             options={[
               { value: "both", label: "吉他 + 唱音" },
               { value: "guitar", label: "吉他" },
@@ -252,6 +264,7 @@ export default function ArrangementReader({
           正在预览未保存的修改。请在「写谱」中保存编排，以便下次继续练习。
         </div>
       )}
+      <div className="guided-reading" data-expanded={coachVisible && guide.expanded}>
       <div className="arrangement-reading-scroll" ref={area}>
         {count ? (
           <div
@@ -265,10 +278,13 @@ export default function ArrangementReader({
               position={player.position}
               lyricFontSize={readingLyricFontSize}
               practice={{
-                from: range ? start + 1 : 0,
-                to: range ? end + 1 : 0,
-                disabled: player.playing,
+                from: !drill && range ? start + 1 : 0,
+                to: !drill && range ? end + 1 : 0,
+                disabled: player.playing || !!drill,
                 select: selectBar,
+                onChord: !invalid && !drill ? guide.inspect : undefined,
+                currentChord: coachVisible ? guide.currentChord : undefined,
+                nextChord: coachVisible ? guide.nextChord : undefined,
               }}
             />}
           </div>
@@ -288,13 +304,15 @@ export default function ArrangementReader({
           </div>
         )}
       </div>
+      {coachVisible && <ChordCoach {...guide.panel} />}
+      </div>
       {count > 0 && <div className="arrangement-reading-transport">
         {player.counting && (
           <div className="count-in-display" data-count-in={player.counting.remaining}
             role="timer" aria-label="剩余预备拍">
             <strong>{player.counting.remaining}</strong>
             <div>
-              <span>预备拍 · 第 {player.counting.bar}/{countIn} 小节</span>
+              <span>预备拍 · 第 {player.counting.bar}/{current.countIn} 小节</span>
               <div className="count-in-beats" aria-hidden="true">
                 {Array.from({ length: player.counting.beatsPerBar }, (_, index) => (
                   <i key={index}
@@ -309,23 +327,14 @@ export default function ArrangementReader({
         <button
           className="button primary practice-main-button"
           disabled={!player.playing && (!count || invalid)}
-          onClick={() => {
-            if (player.playing) player.stop();
-            else {
-              setScrolling(false);
-              locateBar(range?.from ?? bars[0].bar.id);
-              onPlay();
-              void player
-                .play()
-                .catch(() =>
-                  toast.error("暂时无法启动试听，请检查浏览器声音设置。"),
-                );
-            }
-          }}
+          onClick={() => player.playing ? guide.stopHere() : guide.start()}
         >
           {player.playing ? <Square size={15} /> : <Play size={15} />}{" "}
-          {player.counting ? "取消预备拍" : player.playing ? "停止跟练" : "开始跟练"}
+          {player.counting ? "取消预备拍" : drill ? (player.playing ? "停止专项" : "开始专项")
+            : player.playing ? "停止跟练" : "开始跟练"}
         </button>
+        {drill ? <button type="button" className="button secondary-button"
+          onClick={guide.leaveDrill}><Undo2 size={15} />返回跟练</button> : <>
         <button
           className={"button " + (loop ? "primary" : "secondary-button")}
           aria-pressed={loop}
@@ -365,36 +374,39 @@ export default function ArrangementReader({
             onChange={to => { setSelection({ from: range.from, to }); setChoosingEnd(false); }}
           />
         </div>}
+        </>}
         <div className="practice-rate">
-          <Choice label="跟练速度" value={String(rate)} disabled={player.playing}
-            onChange={v => setRate(Number(v))}
+          <Choice label="跟练速度" value={String(current.rate)} disabled={player.playing}
+            onChange={v => drill ? guide.adjustDrill({ rate: Number(v) }) : setRate(Number(v))}
             options={[{value:"0.5",label:"0.5×"},{value:"0.75",label:"0.75×"},{value:"1",label:"原速"}]}
           />
-          <strong>{sounding.bpm} BPM</strong>
+          <strong>{guide.bpm} BPM</strong>
         </div>
         <Choice
           className="practice-count-in"
           label="预备拍"
-          value={String(countIn)}
+          value={String(current.countIn)}
           disabled={player.playing}
-          onChange={v => setCountIn(Number(v) as CountInBars)}
+          onChange={v => drill ? guide.adjustDrill({ countIn: Number(v) as CountInBars }) : setCountIn(Number(v) as CountInBars)}
           options={[
             { value: "0", label: "关闭预备拍" },
             { value: "1", label: "预备 1 小节" },
             { value: "2", label: "预备 2 小节" },
           ]}
         />
-        <button
+        {!drill && <button
           className="button secondary-button"
           disabled={!count || player.playing}
           aria-pressed={scrolling && active}
           onClick={() => setScrolling((v) => !v)}
         >
           {scrolling ? <Pause size={15} /> : <ArrowDown size={15} />}自动滚动
-        </button>
+        </button>}
         {invalid && count > 0 && <span>请先在编辑页补齐小节时值。</span>}
         {!invalid && <span className="practice-instruction">
-          {player.counting ? "听到预备拍后进入 · Esc 取消" : player.playing ? "按谱面段落反复" : range && choosingEnd
+          {player.counting ? "听到预备拍后进入 · Esc 取消"
+            : drill ? "仅循环这两处和弦 · 返回后恢复原选段和速度"
+            : player.playing ? "按谱面段落反复" : range && choosingEnd
             ? "再点小节编号设置终点" : range
               ? "第 " + (start + 1) + "–" + (end + 1) + " 小节 · 保留段落反复"
               : "点两个小节编号，设为练习段"}

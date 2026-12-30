@@ -182,14 +182,17 @@ export function useArrangementPlayer(
   stopWhen = false,
   part: PlaybackPart = "both",
   countIn: CountInBars = 0,
+  planOverride?: PlaybackPlan,
 ) {
   const [playing, setPlaying] = useState(false),
     [counting, setCounting] = useState<CountInBeat | null>(null),
     [position, setPosition] = useState<PlaybackPosition | null>(null);
   const dispose = useRef<(() => void) | null>(null),
     generation = useRef(0);
+  const requested = useRef<{ plan?: PlaybackPlan; loop: boolean } | null>(null);
   const stop = useCallback(() => {
     generation.current++;
+    requested.current = null;
     dispose.current?.();
     dispose.current = null;
     setPlaying(false);
@@ -207,27 +210,37 @@ export function useArrangementPlayer(
       dispose.current?.();
       dispose.current = null;
     };
-  }, [arrangement, capo, active, range?.from, range?.to, loop, part, countIn, stop]);
+  }, [arrangement, capo, active, range?.from, range?.to, part, countIn, stop]);
+  useEffect(() => {
+    // A single user gesture can start a drill and switch the controls to
+    // that same plan. Only a *different* plan invalidates the pending sound.
+    const run = requested.current;
+    if (run && (run.plan !== planOverride || run.loop !== loop)) {
+      stop();
+    }
+  }, [planOverride, loop, stop]);
   useEffect(() => {
     // Starting the metronome stops any independently scheduled arrangement audio.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (stopWhen) stop();
   }, [stopWhen, stop]);
-  async function play() {
+  async function play(override = planOverride, repeat = loop) {
     stop();
     const run = generation.current;
-    const plan = buildPlayback(arrangement, range);
+    const plan = override ?? buildPlayback(arrangement, range);
     if (!plan.totalTicks || !active) return;
+    requested.current = { plan: override, loop: repeat };
     await audioContext().resume();
     if (run !== generation.current) return;
     dispose.current = startArrangementAudio(
       plan,
       arrangement,
       capo,
-      loop,
+      repeat,
       setPosition,
       () => {
         dispose.current = null;
+        requested.current = null;
         setPlaying(false);
         setCounting(null);
         setPosition(null);

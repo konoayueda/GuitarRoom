@@ -22,14 +22,19 @@ export function fretLabel(frets: number[]) {
 
 export function ChordDiagram({
   frets,
-  fingers = [],
+  fingers: fingerNumbers = [],
   small = false,
   held,
+  barres = [],
+  priority,
 }: {
   frets: number[];
   fingers?: number[];
   small?: boolean;
   held?: Set<number>;
+  barres?: { finger: number; fret: number; fromString: number; toString: number }[];
+  /** Guitar strings 6–1, unlike held which uses indices into frets. */
+  priority?: Set<number>;
 }) {
   const pressed = frets.filter((n) => n > 0);
   const high = Math.max(4, ...pressed);
@@ -43,12 +48,24 @@ export function ChordDiagram({
   const height = 128 / rows.length;
   const y = (i: number) => 27 + i * height;
   const x = (i: number) => 30 + i * 27;
+  const spans = barres.filter(({ fret, fromString, toString }) =>
+    rows.includes(fret) && fromString !== toString);
+  const first = priority?.size ? frets.flatMap((f, i) =>
+    f >= 0 && priority.has(6 - i)
+      ? [`${6 - i} 弦` + (f ? ` ${f} 品` : "空弦")]
+      : []) : [];
+  const description = [
+    "六弦到一弦按法 " + frets.map((f) => f < 0 ? "不弹" : f + "品").join("，"),
+    ...spans.map(({ finger, fret, fromString, toString }) =>
+      `${fingers[finger] ?? ""}在第 ${fret} 品横按 ${fromString} 弦至 ${toString} 弦`),
+    ...(first.length ? ["优先处理 " + first.join("、")] : []),
+  ].join("。");
   return (
     <svg
       className={small ? "chord-diagram small" : "chord-diagram"}
       viewBox="0 0 186 180"
       role="img"
-      aria-label={"六弦到一弦按法 " + frets.map((f) => f < 0 ? "不弹" : f + "品").join("，")}
+      aria-label={description}
     >
       {rows.map((n, i) => (
         <g key={n}>
@@ -61,23 +78,38 @@ export function ChordDiagram({
         </g>
       ))}
       <line x1="30" y1="155" x2="165" y2="155" stroke="#625b4e" />
+      {spans.map(({ finger, fret, fromString, toString }) => {
+        const cy = y(rows.indexOf(fret) + 0.5);
+        return (
+          <line key={`${finger}-${fret}-${fromString}-${toString}`} data-barre={finger}
+            x1={x(6 - fromString)} x2={x(6 - toString)} y1={cy} y2={cy}
+            stroke="#70563f" strokeOpacity="0.45" strokeWidth="11" strokeLinecap="round" />
+        );
+      })}
       {frets.map((fret, i) => {
         const cy = y(rows.indexOf(fret) + 0.5);
-        const known = !!fingers[i];
+        const known = !!fingerNumbers[i];
         const keep = held?.has(i);
         const ink = keep ? "#344238" : known || !held ? "#a3452e" : "#696358";
+        const early = fret >= 0 && priority?.has(6 - i);
         return (
-          <g key={i} transform={"translate(" + x(i) + ",0)"} textAnchor="middle">
+          <g key={i} transform={"translate(" + x(i) + ",0)"} textAnchor="middle"
+            data-priority-string={early ? 6 - i : undefined}>
             <line y1="27" y2="155" stroke="#625b4e" strokeWidth={2.1 - i * 0.2} />
-            <text y="174" fontSize="14" fill="#514d43">{6 - i}</text>
+            {early && (
+              <circle cy={fret ? cy : 12} r={fret ? 11.7 : 10}
+                stroke="#c57700" strokeWidth="3.2" fill="#ffe3a0" />
+            )}
+            <text y="174" fontSize="14" fill={early ? "#874900" : "#514d43"}
+              fontWeight={early ? "700" : undefined}>{6 - i}</text>
             {fret <= 0 ? (
               <text y="19" fontSize="20" fill="#35332c">{fret < 0 ? "×" : "○"}</text>
             ) : (
               <>
                 <circle cy={cy} r="10.5" stroke={ink} strokeWidth="2.2"
-                  fill={held && !keep ? "#fffefb" : ink} />
+                  fill={held && !keep ? (early ? "#fff0c2" : "#fffefb") : ink} />
                 <text y={cy + 5} fill={held && !keep ? ink : "white"} fontWeight="700" fontSize="14">
-                  {fingers[i] || (held ? "?" : "")}
+                  {fingerNumbers[i] || (held ? "?" : "")}
                 </text>
               </>
             )}

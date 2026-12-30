@@ -204,6 +204,10 @@ export default function GuitarRoom() {
               ...jsonBody(normalized),
             }),
           );
+          // Saving a note must not invalidate the playing plan or its drill.
+          if (current.arrangement && !("arrangement" in patch) &&
+              JSON.stringify(result.arrangement) === JSON.stringify(current.arrangement))
+            result.arrangement = current.arrangement;
           ref.current = ref.current.map((s) => (s.id === id ? result : s));
           setScores(ref.current);
           return result;

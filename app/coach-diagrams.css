@@ -1,0 +1,43 @@
+/* Keep highlights inside the existing printed diagram and its hit area. */
+@media screen {
+  .arrangement-reading-paper .score-diagram-target[role="button"] {
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .arrangement-reading-paper .score-diagram-target[aria-disabled="true"] {
+    cursor: default;
+  }
+  .arrangement-reading-paper .score-diagram-target[aria-disabled="true"] .score-chord-name {
+    fill: #171717;
+    text-decoration: none;
+  }
+  .arrangement-reading-paper .score-diagram-target[aria-disabled="false"]:not([data-coach-chord]):hover .score-diagram-hit {
+    fill: var(--room-wash);
+  }
+  .arrangement-reading-paper .score-diagram-target[data-coach-chord="current"] {
+    --shape-ink: var(--room-forest);
+    --shape-paper: var(--room-wash);
+  }
+  .arrangement-reading-paper .score-diagram-target[data-coach-chord="next"] {
+    --shape-ink: var(--room-clay);
+    --shape-paper: #fff3eb;
+  }
+  .arrangement-reading-paper .score-diagram-target[data-coach-chord] .score-diagram-hit {
+    fill: var(--shape-paper);
+    stroke: var(--shape-ink);
+    stroke-width: 1.5;
+  }
+  .arrangement-reading-paper .score-diagram-target[data-coach-chord="next"] .score-diagram-hit {
+    stroke-dasharray: 5 3;
+  }
+  .arrangement-reading-paper .score-diagram-target[data-coach-chord] .score-chord-diagram .score-chord-name,
+  .arrangement-reading-paper .score-diagram-target[data-coach-chord] .score-chord-dot {
+    fill: var(--shape-ink);
+    font-weight: 700;
+  }
+  .arrangement-reading-paper .score-diagram-target[aria-disabled="false"]:focus-visible .score-diagram-hit {
+    stroke: var(--ring);
+    stroke-width: 3;
+    stroke-dasharray: none;
+  }
+}

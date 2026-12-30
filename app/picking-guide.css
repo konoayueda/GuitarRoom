@@ -1,0 +1,94 @@
+/* The right hand reads left-to-right. Numbers are guitar strings, not frets. */
+.coach-content:has(.picking-guide) { padding: 10px 14px 12px; }
+.coach-content:has(.picking-guide) .coach-shape { padding-block: 5px 7px; }
+.coach-content:has(.picking-guide) .coach-shape > strong { font-size: 25px; }
+.coach-content:has(.picking-guide) .coach-shape > .chord-diagram.small {
+  height: clamp(96px, 14vh, 136px);
+  margin-block: 1px;
+}
+.coach-content:has(.picking-guide) .coach-clock { min-height: 40px; }
+.coach-content:has(.picking-guide) .coach-step { padding-block: 5px; }
+.picking-guide {
+  padding: 2px 0 8px;
+  border-bottom: 1px solid #dad9cd;
+  margin-bottom: 4px;
+  font-size: 13px;
+}
+.picking-heading, .picking-heading > div, .pick-sequence,
+.pick-sequence > span, .pick-page {
+  display: flex;
+  align-items: center;
+}
+.picking-heading { justify-content: space-between; gap: 6px; }
+.picking-heading > strong { color: var(--room-forest); font-size: 13px; font-weight: 600; }
+.picking-heading > span, .pick-page { color: var(--room-muted); font-size: 12px; }
+.picking-heading > div { padding: 2px; border-radius: 7px; background: #eeece5; }
+.picking-guide button {
+  font-size: 12px;
+  min-height: 26px;
+  padding: 0 10px;
+  border-radius: 5px;
+  color: var(--room-muted);
+  white-space: nowrap;
+}
+.picking-guide button[aria-pressed=true] {
+  color: var(--room-forest);
+  background: var(--card);
+  box-shadow: 0 1px 3px #342b1d1a;
+  font-weight: 600;
+}
+.picking-guide .pick-more { color: #7e4924; gap: 2px; padding-inline: 5px; }
+.pick-more[aria-expanded=true] svg { transform: rotate(180deg); }
+.pick-sequence {
+  color: var(--room-forest);
+  font-size: 13px;
+  gap: 3px;
+  padding: 6px 0;
+  white-space: nowrap;
+}
+.pick-sequence > span { gap: 3px; }
+.pick-sequence > span:first-child { margin-right: 4px; }
+.pick-sequence > span:first-child, .pick-sequence > span:last-child:not([data-first]) {
+  font-size: 12px;
+  color: var(--room-muted);
+}
+.pick-sequence > span > span { color: #988f7d; font-size: 11px; }
+.pick-sequence b { padding: 0 2px; font-weight: 600; }
+.pick-sequence [data-first=true] b {
+  border-radius: 5px;
+  padding: 1px 6px;
+  color: #744401;
+  background: #fbe7bf;
+}
+.pick-row {
+  display: grid;
+  grid-template-columns: 55px minmax(0,1fr);
+  gap: 6px;
+  align-items: baseline;
+  line-height: 1.55;
+}
+.pick-row + .pick-row { margin-top: 3px; }
+.pick-row > b { color: #705331; font-size: 12px; font-weight: 500; }
+.pick-row > div strong { font-weight: 600; color: var(--room-forest); margin-right: 5px; }
+.picking-guide p { color: #7f5021; font-size: 12px; padding-block: 3px; }
+.pick-page {
+  justify-content: space-between;
+  padding: 4px 0;
+}
+.pick-timing[data-details=true] .pick-row {
+  padding: 5px 4px;
+  border-top: 1px solid #e6e4db;
+}
+.pick-timing[data-details=true] .pick-row[data-active=true] {
+  background: #f9efdd;
+  border-color: transparent;
+  border-radius: 5px;
+}
+.pick-row > div > span { display: block; font-size: 12px; color: var(--room-muted); }
+@media (pointer: coarse) {
+  .picking-guide button { min-height: 36px; }
+  .picking-guide .pick-more { padding-inline: 9px; }
+}
+@media (max-height: 600px) {
+  .coach-content:has(.picking-guide) .coach-shape > .chord-diagram.small { height: 83px; }
+}
