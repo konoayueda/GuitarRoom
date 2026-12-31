@@ -15,8 +15,17 @@ export type TrainingStats = {
   completedBpm?: number;
 };
 
+export type TrainingRhythm = {
+  click: boolean;
+  backing: boolean;
+  /** Attack and mute positions in ticks relative to each loop. */
+  accents: number[];
+  muted: number[];
+};
+
 export type TrainingRun = {
   tempo?: TrainingTempo;
+  rhythm?: TrainingRhythm;
   onFinish: (stats: TrainingStats) => void;
 };
 

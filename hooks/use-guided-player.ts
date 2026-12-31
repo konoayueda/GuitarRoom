@@ -34,7 +34,7 @@ function indexChords(plan: PlaybackPlan) {
 // A drill is a temporary transport over the score. It never rewrites the A/B
 // range, the named segment or its saved settings.
 export function useGuidedPlayer({
-  value, capo, range, loop, active, stopPlayback, settings, locateBar, onStart, onRecord, analyzing,
+  value, capo, range, loop, active, stopPlayback, settings, locateBar, onStart, onRecord, analyzing, rightHand,
 }: {
   value: Arrangement;
   capo: number;
@@ -47,6 +47,7 @@ export function useGuidedPlayer({
   onStart: () => void;
   onRecord: (record: TrainingRecord) => void;
   analyzing: boolean;
+  rightHand: boolean;
 }) {
   const [enabled, setEnabled] = useState(true);
   const [expanded, setExpanded] = useState(false);
@@ -69,7 +70,7 @@ export function useGuidedPlayer({
     : preview?.tick ?? 0;
   const raw = chordCue(points, plan.totalTicks, tick, !!drill || (loop && !outside));
   const index = raw.current ? indexes.get(raw.current) : undefined;
-  const selected = preview && plan.events.find(e => e.startTick === preview.tick);
+  const selected = preview && plan.events.find(e => e.startTick <= preview.tick && preview.tick < e.endTick);
   const here = player.position?.event ?? selected;
   const cue = displayedCue(raw, here && firstInBar.get(here.bar.occurrenceIndex));
   const following = cue.next ? indexes.get(cue.next) : undefined;
@@ -83,13 +84,22 @@ export function useGuidedPlayer({
   const canDrill = !!cue.current && !!cue.next && !sameChordShape(cue.current.chord, cue.next.chord);
   const firstBar = plan.bars[0];
   const show = enabled && !!points.length;
-  const analyze = show && active;
+  const analyze = (show || rightHand) && active;
   const order = useMemo(() => analyze ? buildPickingOrder(plan, value, capo) : undefined,
     [analyze, plan, value, capo]);
   const trainingPairs = useMemo(() => analyzing && active
     ? analyzeTraining(source, value, capo, loop, plan === source ? order : undefined) : [],
     [analyzing, active, source, value, capo, loop, plan, order]);
   const previewEventId = here?.event.chord ? here.event.id : cue.current?.event.event.id;
+  const bar = here?.bar ?? firstBar;
+
+  function browseBar(direction: -1 | 1) {
+    if (!bar || player.playing || drill) return;
+    const target = plan.bars[bar.occurrenceIndex + direction];
+    if (!target) return;
+    setFocus({ source, plan, tick: target.startTick });
+    locateBar(target.bar.id);
+  }
 
   function inspect(id: string) {
     if (player.playing || drill) return;
@@ -179,12 +189,13 @@ export function useGuidedPlayer({
 
   function stopHere() {
     if (!drill && player.position)
-      setFocus({ source, plan, tick: player.position.event.startTick });
+      setFocus({ source, plan, tick: rightHand ? tick : player.position.event.startTick });
     player.stop();
   }
 
   return {
     player, start, stopHere, leaveDrill, inspect, show, drill, trainingPairs, train, previewPair,
+    right: { order, bar, barCount: plan.bars.length, tick, browseBar, outside },
     practicing: !!player.position && player.position.event.bar ===
       source.bars[player.position.event.bar.occurrenceIndex],
     bpm: player.training?.bpm ?? drill?.tempo?.startBpm ?? sounding.bpm, current, expanded,

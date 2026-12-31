@@ -6,7 +6,7 @@ import { buildChordTimeline } from "../lib/chord-coach";
 import { pairKey, type TrainingPair } from "../lib/training-analysis";
 import {
   clearJournal, dailyTraining, dayStart, durationLabel, journalKey,
-  makeRecord, parseRecords, readJournal, saveRecord, type TrainingRecord,
+  makeRecord, parseRecords, readJournal, saveRecord, type RhythmInfo, type TrainingRecord,
 } from "../lib/training-journal";
 import { createTrainingClock } from "../lib/training-tempo";
 import { storageFixture } from "./storage-fixture";
@@ -24,6 +24,10 @@ const pairs: TrainingPair[] = [20, 65, 35, 56].map((score, i) => ({
   stars: Math.ceil(score / 20), reasons: [], startBpm: 66, occurrences: 1,
 }));
 const info = { key: pairs[0].key, from: "C", to: "Am", fromBar: 1, toBar: 2 };
+const rhythmInfo: RhythmInfo = {
+  key: "rhythm:6/8:swing",
+  rhythm: { name: "三连音流动", chord: "Am", meter: "6/8", clickOnly: true },
+};
 
 function record(id: string, change?: Partial<TrainingRecord>): TrainingRecord {
   return { ...info, id, at: noon, startBpm: 60, bpm: 60,
@@ -71,6 +75,51 @@ test("读取时忽略损坏、重复或越界记录，合法记录按时间倒�
   ].map((bad, i) => ({ ...record("bad" + i), ...bad }));
   const raw = JSON.stringify([null, older, recent, ...broken, "bad", older]);
   assert.deepEqual(parseRecords(raw), [recent, older]);
+});
+
+test("节奏和旧版换指记录在同一曲谱共存，重读和自评保留拍号、伴奏模式及完成速度", t => {
+  const store = storage(t);
+  const key = journalKey("mixed");
+  const old = record("old", { at: today, rating: "steady" });
+  store.setItem(key, JSON.stringify([old]));
+  const clock = createTrainingClock(72, 90, {
+    startBpm: 60, targetBpm: 90, stepBpm: 15, everyLoops: 1,
+  });
+  const rhythm = makeRecord(rhythmInfo, 60, true, clock.stats(5.5), noon)!;
+  assert.deepEqual(rhythm, {
+    ...rhythmInfo, id: rhythm.id, at: noon, startBpm: 60, bpm: 75,
+    progressive: true, loops: 2, ms: 5500,
+  });
+  assert.ok(saveRecord("mixed", rhythm));
+  assert.deepEqual(parseRecords(store.getItem(key)), [rhythm, old]);
+  const edited = { ...rhythm, rating: "easy" as const };
+  assert.ok(saveRecord("mixed", edited));
+  assert.deepEqual(readJournal("mixed"), [edited, old]);
+  assert.deepEqual(readJournal("different"), []);
+});
+
+test("节奏记录逐条校验，损坏的节奏字段不丢失同谱合法记录", () => {
+  const backing = { ...rhythmInfo.rhythm, clickOnly: false };
+  const valid = makeRecord({ ...rhythmInfo, rhythm: backing }, 80, false,
+    createTrainingClock(72, 80).stats(3), noon)!;
+  const invalid = [{ meter: "7/8" }, { name: "" }, { clickOnly: "true" }, { chord: null }]
+    .map((change, i) => ({ ...valid, id: "bad" + i, rhythm: { ...backing, ...change } }));
+  const old = record("old", { at: today });
+  assert.deepEqual(parseRecords(JSON.stringify([...invalid, old, valid, valid])), [valid, old]);
+});
+
+test("即使记录键相同，节奏训练的遍数、速度和自评也不影响换指每日计划", () => {
+  const yesterday = record("old", { at: today - 2, rating: "hard", bpm: 80 });
+  const current = record("change", { at: today, loops: 2, bpm: 65 });
+  const expected = dailyTraining(pairs, [current, yesterday], 96, noon);
+  const rhythm = (at: number) => ({
+    ...makeRecord({ ...rhythmInfo, key: info.key }, 90, false,
+      createTrainingClock(72, 90).stats(30), at)!,
+    rating: "easy",
+  });
+  const mixed = parseRecords(JSON.stringify([rhythm(noon), current, rhythm(today - 1), yesterday]));
+  assert.equal(mixed.length, 4);
+  assert.deepEqual(dailyTraining(pairs, mixed, 96, noon), expected);
 });
 
 test("相同换指在不同曲谱中各自保存，修改自评沿用记录 ID，清理单谱不影响其他数据", t => {

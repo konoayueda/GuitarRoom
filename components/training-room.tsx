@@ -15,7 +15,7 @@ type Page = "today" | "all" | "history";
 const pages = { today: "今日计划", all: "全部难点", history: "练习记录" };
 const ratings = Object.keys(ratingNames) as Rating[];
 
-function Evaluation({ record, rate }: { record: TrainingRecord; rate: Rate }) {
+export function Evaluation({ record, rate }: { record: TrainingRecord; rate: Rate }) {
   return <div role="group" aria-label="本次自评" className="train-ratings">
     {ratings.map(r => <button key={r} type="button" aria-pressed={record.rating === r}
       onClick={() => rate(record, r)}>{ratingNames[r]}</button>)}
@@ -43,7 +43,7 @@ export function TrainingStrip({ stats, tempo, last, rate, playing }: {
   }
   if (!last || playing) return null;
   return <div className="train-strip" aria-label="本次训练小结">
-    <strong>{last.from} → {last.to}</strong>
+    <strong>{"rhythm" in last ? last.rhythm.name : last.from + " → " + last.to}</strong>
     <span>{durationLabel(last.ms)} · {last.loops} 遍 · {last.bpm} BPM</span>
     <Evaluation record={last} rate={rate} />
   </div>;
@@ -76,15 +76,17 @@ function Difficulty({ stars }: { stars: number }) {
   </span>;
 }
 
-function Journal({ records, rate }: { records: TrainingRecord[]; rate: Rate }) {
+export function Journal({ records, rate }: { records: TrainingRecord[]; rate: Rate }) {
   const [limit, setLimit] = useState(12);
   return <section className="train-journal">
     <p>仅保存在此浏览器，每首曲谱最多 200 条。遍数和速度按完整循环统计，时长不含预备拍。</p>
-    {records.length === 0 && <div className="train-empty">还没有专项记录。选一组换指开始练习，停止后可为自己打分。</div>}
+    {records.length === 0 && <div className="train-empty">还没有专项记录。完成换指或节奏练习后，可在这里查看记录和自评。</div>}
     {records.slice(0, limit).map(r => <article key={r.id}>
-      <div><strong>{r.from} → {r.to}</strong>
+      <div><strong>{"rhythm" in r ? r.rhythm.name : r.from + " → " + r.to}</strong>
         <span>{new Date(r.at).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}
-          {" · 第 " + r.fromBar + " → " + r.toBar + " 小节"}</span>
+          {"rhythm" in r
+            ? " · " + r.rhythm.meter + " · " + r.rhythm.chord + (r.rhythm.clickOnly ? " · 仅节拍" : "")
+            : " · 第 " + r.fromBar + " → " + r.toBar + " 小节"}</span>
       </div>
       <div><b>{durationLabel(r.ms)} · {r.loops} 遍</b>
         <span>{r.progressive ? "渐进 " : "固定 "}{r.bpm !== r.startBpm && r.startBpm + " → "}{r.bpm} BPM</span>
@@ -179,7 +181,7 @@ export default function TrainingRoom(props: Props) {
     (page === "today" ? daily.find(item => item.done < item.goal)?.pair : undefined) ?? options[0];
   const latest = new Map<string, TrainingRecord>();
   for (const r of records) {
-    if (r.at <= now && (r.loops || r.rating) && !latest.has(r.key)) latest.set(r.key, r);
+    if (!("rhythm" in r) && r.at <= now && (r.loops || r.rating) && !latest.has(r.key)) latest.set(r.key, r);
   }
   const complete = daily.filter(item => item.done >= item.goal).length;
   return <dialog className="training-room" ref={ref} aria-labelledby="train-title"

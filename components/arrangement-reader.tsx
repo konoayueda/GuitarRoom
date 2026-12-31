@@ -10,6 +10,7 @@ import {
   Pause,
   Check,
   Hand,
+  Music2,
   ChartNoAxesColumnIncreasing,
   Undo2,
 } from "lucide-react";
@@ -18,6 +19,9 @@ import ArrangementPreview from "./arrangement-preview";
 import LyricFontSizeControl from "./lyric-font-size-control";
 import { useGuidedPlayer } from "@/hooks/use-guided-player";
 import ChordCoach from "./chord-coach";
+import RightHandGuide from "./right-hand-guide";
+import RhythmRoom from "./rhythm-room";
+import type { RhythmPattern } from "@/lib/rhythm-pattern";
 import TrainingRoom, { TrainingStrip } from "./training-room";
 import { saveRecord, type TrainingRecord, type Rating } from "@/lib/training-journal";
 import PracticeSegments from "./practice-segments";
@@ -106,6 +110,8 @@ export default function ArrangementReader({
     lyricFontOverride.scoreId === score.id ? lyricFontOverride.size : undefined;
   const area = useRef<HTMLDivElement>(null);
   const [trainingOpen, setTrainingOpen] = useState(false);
+  const [rightHand, setRightHand] = useState(false);
+  const [rhythm, setRhythm] = useState<{ pattern?: RhythmPattern }>();
   const [lastRun, setLastRun] = useState<TrainingRecord>();
   function recordRun(record: TrainingRecord) {
     if (!saveRecord(score.id, record)) toast.warning("浏览器无法保存，记录仅在本次打开期间保留。");
@@ -118,7 +124,7 @@ export default function ArrangementReader({
   }
   const guide = useGuidedPlayer({
     value, capo: score.capo, active, range, loop, stopPlayback,
-    analyzing: trainingOpen, onRecord: recordRun,
+    analyzing: trainingOpen, rightHand, onRecord: recordRun,
     settings: { part, rate, countIn },
     locateBar,
     onStart() {
@@ -132,7 +138,13 @@ export default function ArrangementReader({
   const invalid = useMemo(() =>
     arrangementProblems(value).length > 0 ||
     !arrangementSchema.safeParse(value).success, [value]);
-  const coachVisible = active && !invalid && guide.show;
+  const coachVisible = active && !invalid && (guide.show || rightHand);
+  function openRhythm(pattern?: RhythmPattern) {
+    if (player.playing) return;
+    setScrolling(false);
+    setTrainingOpen(false);
+    setRhythm({ pattern });
+  }
   const span = useMemo<PracticeSpan | undefined>(() =>
     !draft && !invalid && range
       ? { mode: "read", ...range, example, loop, rate, part, countIn }
@@ -174,7 +186,7 @@ export default function ArrangementReader({
   }, [active, guide.practicing, score, draft, drill, example, range, rate, loop, part, countIn, span, preferredId]);
   const stop = player.stop;
   const escape = useEffectEvent(() => {
-    if (trainingOpen) return;
+    if (trainingOpen || rhythm) return;
     guide.stopHere();
     guide.panel.setExpanded(false);
   });
@@ -242,8 +254,19 @@ export default function ArrangementReader({
             hint={hint}
           />}
           {!invalid && <button className="coach-toggle" type="button"
-            aria-pressed={guide.show} aria-label="换指指导" onClick={guide.toggle}>
+            aria-pressed={!rightHand && guide.show} aria-label="换指指导" onClick={() => {
+              if (!rightHand || !guide.show) guide.toggle();
+              if (rightHand) guide.panel.setExpanded(true);
+              setRightHand(false);
+            }}>
             <Hand size={15} />换指<span>指导</span>
+          </button>}
+          {!invalid && <button className="coach-toggle rh-toggle" type="button"
+            aria-pressed={rightHand} aria-label="右手节奏" onClick={() => {
+              setRightHand(!rightHand);
+              guide.panel.setExpanded(!rightHand);
+            }}>
+            <Music2 size={15} />右手<span>节奏</span>
           </button>}
           {!invalid && <button type="button" className="train-open" aria-label="智能训练"
             aria-haspopup="dialog" disabled={player.playing}
@@ -287,8 +310,13 @@ export default function ArrangementReader({
           (current.part === "vocal" ? " · 当前仅播放唱音" : "")}
         pairs={guide.trainingPairs} initialKey={drill?.info.key} initialTempo={drill?.tempo}
         rate={rateRun} close={() => setTrainingOpen(false)}
-        preview={pair => { setTrainingOpen(false); guide.previewPair(pair); }}
-        start={(pair, tempo) => { setTrainingOpen(false); guide.train(pair, tempo); }}
+        preview={pair => { setTrainingOpen(false); setRightHand(false); guide.previewPair(pair); }}
+        start={(pair, tempo) => { setTrainingOpen(false); setRightHand(false); guide.train(pair, tempo); }}
+      />}
+      {rhythm && active && <RhythmRoom scoreId={score.id} music={value} capo={score.capo}
+        initialPattern={rhythm.pattern} initialChord={guide.panel.cue.current?.chord}
+        initialCountIn={current.countIn} stopPlayback={stopPlayback} onPlay={onPlay}
+        close={() => setRhythm(undefined)}
       />}
       {draft && (
         <div className="arrangement-reading-draft">
@@ -331,11 +359,18 @@ export default function ArrangementReader({
               <button className="button secondary-button" onClick={onEdit}>
                 手动写谱
               </button>
+              <button className="button secondary-button" onClick={() => openRhythm()}>
+                <Music2 size={16}/>节奏型训练
+              </button>
             </div>
           </div>
         )}
       </div>
-      {coachVisible && <ChordCoach {...guide.panel} />}
+      {coachVisible && (rightHand ?
+        <RightHandGuide {...guide.right} meter={value.meter} playing={player.playing}
+          counting={!!player.counting} expanded={guide.expanded} setExpanded={guide.panel.setExpanded}
+          drill={!!drill} muted={current.part === "vocal"} open={openRhythm}/>
+        : <ChordCoach {...guide.panel} />)}
       </div>
       {drill && <TrainingStrip stats={player.training} tempo={drill.tempo}
         playing={player.playing} last={lastRun} rate={rateRun}/>}

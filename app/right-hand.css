@@ -1,0 +1,198 @@
+/* The right hand shares the chord coach's dock, compact strip and overlay. */
+.right-guide .coach-content { padding-inline: 14px; }
+.right-guide .coach-start { white-space: nowrap; }
+.right-guide .coach-content button:focus-visible { outline-offset: 1px; }
+.rh-mode, .rh-cells, .rh-legend {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+.rh-mode {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 3px;
+  background: #eeece5;
+  border-radius: 8px;
+}
+.rh-mode button {
+  border-radius: 6px;
+  min-height: 32px;
+  color: var(--room-muted);
+}
+.right-guide .rh-mode button[aria-pressed=true] {
+  background: var(--card);
+  color: var(--room-forest);
+  font-weight: 600;
+  box-shadow: 0 1px 3px #342b1d1a;
+}
+.rh-focus {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 10px;
+  align-items: center;
+  /* Reserve space for a full sweep and its two-line explanation. */
+  min-height: 114px;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-top: 3px solid var(--room-forest);
+  border-radius: 4px 4px 8px 8px;
+  background: var(--room-wash);
+  color: var(--room-forest);
+}
+.rh-focus > b {
+  min-width: 44px;
+  text-align: center;
+  font: 600 36px/1.2 Georgia, serif;
+}
+.rh-focus > b:is([data-sweep=up],[data-sweep=down]) {
+  font-family: Arial, sans-serif;
+  color: var(--room-clay);
+}
+.rh-focus > b[data-sweep=together] { font: 600 16px/1.3 Arial, sans-serif; }
+.rh-focus > div > span { color: #536154; font-size: 12px; }
+.rh-focus strong { display: block; font-size: 14px; font-weight: 600; }
+.rh-focus p {
+  grid-column: 1/-1;
+  border-top: 1px solid #d2dece;
+  padding-top: 6px;
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+.rh-next, .rh-pages {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--room-muted);
+  font-size: 12px;
+}
+.rh-next { align-items: center; margin: 9px 0 7px; }
+.rh-next strong { font-size: 13px; color: var(--room-forest); }
+.rh-next span { color: #8d4027; text-align: right; }
+
+/* Keep a full bar in familiar groups of three or four wherever possible. */
+.rh-cells:has(> :last-child:nth-child(3n):nth-child(-n+9)) {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.rh-cells button {
+  min-width: 0;
+  min-height: 66px;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px 1px;
+  border: 1px solid #e0dcd1;
+  border-radius: 6px;
+  background: #fffefa;
+  color: var(--room-forest);
+  line-height: 1.25;
+}
+.rh-cells button[data-kind=hold], .rh-cells button[data-kind=rest] {
+  color: var(--room-muted);
+  background: #f2f0ea;
+}
+.rh-cells small, .rh-cells button > span { font-size: 11px; }
+.rh-cells strong {
+  font: 600 20px/24px Georgia, serif;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.rh-cells [data-kind=together] strong { font: 600 12px/24px Arial, sans-serif; }
+.rh-cells :is([data-kind=up],[data-kind=down]) strong { font-family: Arial, sans-serif; }
+.rh-cells button[data-strong=true] { box-shadow: inset 0 3px var(--room-clay); }
+.rh-cells [data-strong=true] small { font-weight: 700; }
+.right-guide .rh-cells button[aria-pressed=true] {
+  border-color: var(--room-forest);
+  background: var(--room-forest);
+  color: white;
+}
+.rh-cells button[aria-pressed=true][data-strong=true] { box-shadow: inset 0 3px #efbf91; }
+/* During playback the grid remains a legible, instantaneous playhead. */
+.rh-cells button:disabled { opacity: 1; cursor: default; transition: none; }
+.rh-pages { align-items: center; margin-top: 5px; }
+.rh-pages button { min-height: 30px; padding-inline: 7px; border-radius: 5px; color: var(--room-forest); }
+.rh-legend {
+  margin-top: 12px;
+  padding: 9px 0;
+  border-block: 1px solid #e1ddd3;
+  gap: 0;
+}
+.rh-legend > div {
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: baseline;
+  justify-content: center;
+  column-gap: 4px;
+  font-size: 12px;
+}
+.rh-legend > div + div { border-left: 1px solid #e1ddd3; }
+.rh-legend b { font: 600 16px/1.4 Georgia, serif; color: var(--room-forest); }
+.rh-legend span { grid-column: 1/-1; text-align: center; color: var(--room-muted); }
+.rh-extract {
+  flex: none;
+  padding-inline: 9px;
+  min-height: 34px;
+  font-size: 13px;
+  border: 1px solid #d2d8c9;
+  border-radius: 7px;
+  background: var(--card);
+  color: var(--room-forest);
+}
+
+@container rehearsal (max-width: 999px) {
+  .right-guide .coach-line { gap: 5px; }
+  .right-guide .coach-line > strong { flex: none; font: 600 16px/1.3 Arial, sans-serif; }
+  .right-guide .coach-line > span {
+    flex: 0 1 auto;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .right-guide .coach-summary { white-space: normal; line-height: 1.35; }
+}
+@container rehearsal (min-width: 445px) and (max-width: 999px) {
+  .right-guide .rh-cells:has(> :last-child:nth-child(6n)) {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+@media (max-height: 680px) {
+  .rh-focus { min-height: 96px; margin-top: 7px; padding-block: 6px; }
+  .rh-next, .rh-legend { margin-top: 7px; }
+  .rh-cells button { min-height: 58px; gap: 0; padding-block: 2px; }
+}
+
+/* Keep the score actions together, with the display controls on a second
+   line when the reader is too narrow for both groups side by side. */
+.arrangement-reading-status:has(.rh-toggle) .coach-toggle { white-space: nowrap; }
+@container rehearsal (min-width: 840px) and (max-width: 1060px) {
+  .practice-room .arrangement-reading-status:has(.rh-toggle) { gap: 6px; }
+  .practice-room .arrangement-reading-toolbar:has(.rh-toggle) .lyric-font-size-control > span,
+  .arrangement-reading-status:has(.rh-toggle) > .saved-label { display: none; }
+}
+@container rehearsal (min-width: 840px) and (max-width: 979px) {
+  .arrangement-reading-status:has(.rh-toggle) .coach-toggle { padding-inline: 7px; }
+  .arrangement-reading-status:has(.rh-toggle) .coach-toggle > span,
+  .arrangement-reading-status:has(.rh-toggle) > span { display: none; }
+}
+@container rehearsal (max-width: 839px) {
+  .arrangement-reading-status:has(.rh-toggle),
+  .arrangement-reading-status:has(.rh-toggle) + .tool-group { width: 100%; }
+  .practice-room .arrangement-reading-status:has(.rh-toggle) .segment-manager,
+  .arrangement-reading-workspace[data-drill=true] .arrangement-reading-status:has(.rh-toggle) .coach-toggle {
+    margin-left: auto;
+  }
+  .arrangement-reading-workspace[data-drill=true] .arrangement-reading-status .coach-toggle.rh-toggle {
+    margin-left: 0;
+  }
+  .practice-room .arrangement-reading-toolbar:has(.rh-toggle) .tool-group .lyric-font-size-control {
+    margin-left: auto;
+  }
+}
+@container rehearsal (max-width: 520px) {
+  .arrangement-reading-status:has(.rh-toggle) > svg,
+  .arrangement-reading-status:has(.rh-toggle) > span { display: none; }
+  .arrangement-reading-status:has(.rh-toggle) { gap: 4px; }
+  .arrangement-reading-status:has(.rh-toggle) :is(.coach-toggle, .segment-trigger, .train-open) { min-height: 40px; }
+}
+@media (pointer: coarse) {
+  .right-guide :is(.rh-mode button, .rh-pages button, .rh-extract),
+  .arrangement-reading-status:has(.rh-toggle) :is(.coach-toggle, .segment-trigger, .train-open) { min-height: 44px; }
+}

@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { audioContext, pluck, melodyTone } from "@/lib/audio";
+import { rhythmPercussion, scheduleMutedStrum } from "@/lib/rhythm-audio";
 import {
   countInPlan,
   scheduleCountInClick,
@@ -44,20 +45,34 @@ export function startArrangementAudio(
   const ctx = audioContext();
   const clock = createTrainingClock(plan.totalTicks, arrangement.bpm, training?.tempo);
   const sources = new Set<AudioBufferSourceNode | OscillatorNode>();
+  const rhythm = training?.rhythm;
+  const accents = rhythm && new Set(rhythm.accents);
   const notes = [
-    ...(part === "vocal"
+    ...(part === "vocal" || rhythm?.backing === false
       ? []
       : buildPlaybackAttacks(plan, arrangement, capo).map((n) => ({
           ...n,
           sound: "guitar" as const,
         }))),
-    ...(part === "guitar"
+    ...(part === "guitar" || rhythm?.backing === false
       ? []
       : vocalPlayback(arrangement, plan).map((n) => ({
           ...n,
           sound: "vocal" as const,
         }))),
+    ...(rhythm ? rhythmPercussion(arrangement, plan.totalTicks, rhythm) : []),
   ].sort((a, b) => a.startTick - b.startTick);
+  if (rhythm?.backing && rhythm.muted.length) {
+    // A muted stroke damps every ringing string, even across event boundaries.
+    let cutoff = plan.totalTicks;
+    for (let i = notes.length - 1; i >= 0; i--) {
+      const note = notes[i];
+      if (note.sound === "muted") cutoff = note.startTick;
+      if (note.sound === "guitar") {
+        note.gateTicks = Math.min(note.gateTicks, cutoff - note.startTick);
+      }
+    }
+  }
   // Expanding dense arrangements can consume the entire scheduling lead time.
   const intro = countInPlan({ meter: arrangement.meter, bpm: clock.startBpm }, countIn);
   const introAt = ctx.currentTime + 0.07;
@@ -76,17 +91,24 @@ export function startArrangementAudio(
       once: true,
     });
   }
-  function add(
-    midi: number,
-    at: number,
-    end: number,
-    sound: "guitar" | "vocal",
-  ) {
-    const source =
-      sound === "vocal"
-        ? melodyTone(midi, at, end)
-        : pluck(midi, at, 0.26, end);
-    track(source);
+  function add(note: (typeof notes)[number], at: number, now: number) {
+    const onset = Math.max(now, at);
+    if (note.sound === "click") {
+      track(scheduleCountInClick(ctx, onset, note.accent));
+      return;
+    }
+    const accented = accents?.has(note.startTick) ?? false;
+    if (note.sound === "muted") {
+      const until = startAt + cycle.start + plan.totalTicks * cycle.seconds;
+      if (until > onset) track(scheduleMutedStrum(ctx, onset, until, accented));
+      return;
+    }
+    const end = at + note.gateTicks * cycle.seconds;
+    if (end <= onset) return;
+    const start = onset + Math.min(note.delaySeconds, (end - onset) * 0.5);
+    track(note.sound === "vocal"
+      ? melodyTone(note.midi, start, end)
+      : pluck(note.midi, start, accented ? 0.39 : 0.26, end));
   }
   function schedule() {
     if (closed || !notes.length) return;
@@ -102,16 +124,7 @@ export function startArrangementAudio(
       // Schedule the first attack with the clicks, before the UI starts
       // counting. All subsequent attacks retain the normal look-ahead.
       if (at >= now + 0.12 && !(countIn && !pass && note.startTick === 0)) return;
-      if (at >= now - 0.025) {
-        const end = at + note.gateTicks * cycle.seconds;
-        const start =
-          Math.max(now, at) +
-          Math.min(
-            note.delaySeconds,
-            Math.max(0, (end - Math.max(now, at)) * 0.5),
-          );
-        if (end > start) add(note.midi, start, end, note.sound);
-      }
+      if (at >= now - 0.025) add(note, at, now);
       cursor++;
     }
   }

@@ -5,13 +5,9 @@ import type { TrainingPair } from "./training-analysis";
 const ratings = ["hard", "steady", "easy"] as const;
 export type Rating = typeof ratings[number];
 export const ratingNames = { hard: "吃力", steady: "还行", easy: "顺畅" };
-const recordSchema = z.object({
+const baseRecord = z.object({
   id: z.string().min(1).max(80),
   key: z.string().min(1).max(200),
-  from: z.string().max(128),
-  to: z.string().max(128),
-  fromBar: z.number().int().positive(),
-  toBar: z.number().int().positive(),
   at: z.number().int().nonnegative().max(8.64e15),
   startBpm: z.number().positive().max(240),
   bpm: z.number().positive().max(240),
@@ -20,10 +16,26 @@ const recordSchema = z.object({
   progressive: z.boolean(),
   rating: z.enum(ratings).optional(),
 });
+const changeRecord = baseRecord.extend({
+  from: z.string().max(128),
+  to: z.string().max(128),
+  fromBar: z.number().int().positive(),
+  toBar: z.number().int().positive(),
+});
+const rhythmRecord = baseRecord.extend({
+  rhythm: z.object({
+    name: z.string().min(1).max(80),
+    chord: z.string().max(128),
+    meter: z.enum(["4/4", "3/4", "6/8"]),
+    clickOnly: z.boolean(),
+  }),
+});
+const recordSchema = z.union([rhythmRecord, changeRecord]);
 export type TrainingRecord = z.infer<typeof recordSchema>;
-export type DrillInfo = Pick<TrainingRecord, "key" | "from" | "to" | "fromBar" | "toBar">;
+export type DrillInfo = Pick<z.infer<typeof changeRecord>, "key" | "from" | "to" | "fromBar" | "toBar">;
+export type RhythmInfo = Pick<z.infer<typeof rhythmRecord>, "key" | "rhythm">;
 
-export function makeRecord(info: DrillInfo, startBpm: number, progressive: boolean,
+export function makeRecord(info: DrillInfo | RhythmInfo, startBpm: number, progressive: boolean,
   stats: TrainingStats, at = Date.now()): TrainingRecord | undefined {
   if (stats.elapsedMs <= 0) return;
   return {
@@ -109,7 +121,7 @@ export function dailyTraining(pairs: TrainingPair[], records: TrainingRecord[], 
   const today = dayStart(now);
   const history = new Map<string, TrainingRecord[]>();
   for (const r of records) {
-    if (r.at > now) continue;
+    if ("rhythm" in r || r.at > now) continue;
     if (!history.has(r.key)) history.set(r.key, []);
     history.get(r.key)!.push(r);
   }
