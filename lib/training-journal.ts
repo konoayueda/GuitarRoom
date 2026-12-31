@@ -1,0 +1,131 @@
+import { z } from "zod";
+import type { TrainingStats } from "./training-tempo";
+import type { TrainingPair } from "./training-analysis";
+
+const ratings = ["hard", "steady", "easy"] as const;
+export type Rating = typeof ratings[number];
+export const ratingNames = { hard: "吃力", steady: "还行", easy: "顺畅" };
+const recordSchema = z.object({
+  id: z.string().min(1).max(80),
+  key: z.string().min(1).max(200),
+  from: z.string().max(128),
+  to: z.string().max(128),
+  fromBar: z.number().int().positive(),
+  toBar: z.number().int().positive(),
+  at: z.number().int().nonnegative().max(8.64e15),
+  startBpm: z.number().positive().max(240),
+  bpm: z.number().positive().max(240),
+  loops: z.number().int().nonnegative(),
+  ms: z.number().int().positive(),
+  progressive: z.boolean(),
+  rating: z.enum(ratings).optional(),
+});
+export type TrainingRecord = z.infer<typeof recordSchema>;
+export type DrillInfo = Pick<TrainingRecord, "key" | "from" | "to" | "fromBar" | "toBar">;
+
+export function makeRecord(info: DrillInfo, startBpm: number, progressive: boolean,
+  stats: TrainingStats, at = Date.now()): TrainingRecord | undefined {
+  if (stats.elapsedMs <= 0) return;
+  return {
+    ...info, id: crypto.randomUUID(), at, progressive,
+    loops: stats.completedLoops, ms: Math.max(1, Math.round(stats.elapsedMs)),
+    // Crossing a tempo boundary alone does not mean the faster lap was completed.
+    startBpm, bpm: stats.completedBpm ?? startBpm,
+  };
+}
+
+export const journalKey = (scoreId: string) => "xianjian:training:v1:" + scoreId;
+const limit = 200;
+
+export function parseRecords(raw: string | null): TrainingRecord[] {
+  if (!raw) return [];
+  try {
+    const rows = JSON.parse(raw);
+    if (!Array.isArray(rows)) return [];
+    const valid = new Map<string, TrainingRecord>();
+    for (const row of rows.slice(0, limit)) {
+      const entry = recordSchema.safeParse(row);
+      if (entry.success && !valid.has(entry.data.id)) valid.set(entry.data.id, entry.data);
+    }
+    return [...valid.values()].sort((a, b) => b.at - a.at);
+  } catch { return []; }
+}
+
+// Never place this private journal in the arrangement or the score share.
+const pending = new Map<string, TrainingRecord[]>();
+function mergeRecords(recent: TrainingRecord[], stored: TrainingRecord[]) {
+  const ids = new Set(recent.map(r => r.id));
+  return [...recent, ...stored.filter(r => !ids.has(r.id))].sort((a, b) => b.at - a.at).slice(0, limit);
+}
+
+export function readJournal(scoreId: string) {
+  const key = journalKey(scoreId);
+  const unsaved = pending.get(key) ?? [];
+  try {
+    const stored = parseRecords(localStorage.getItem(key));
+    return mergeRecords(unsaved, stored);
+  } catch { return unsaved; }
+}
+
+export function saveRecord(scoreId: string, item: TrainingRecord) {
+  const key = journalKey(scoreId);
+  const edits = mergeRecords([item], pending.get(key) ?? []);
+  try {
+    // A read failure must never turn into a write of a partial history.
+    const records = mergeRecords(edits, parseRecords(localStorage.getItem(key)));
+    localStorage.setItem(key, JSON.stringify(records));
+    pending.delete(key);
+    return true;
+  } catch {
+    pending.set(key, edits);
+    return false;
+  }
+}
+
+export function clearJournal(scoreId: string) {
+  pending.delete(journalKey(scoreId));
+  try { localStorage.removeItem(journalKey(scoreId)); } catch { /* Storage disabled. */ }
+}
+
+export function dayStart(now: number) {
+  return new Date(now).setHours(0, 0, 0, 0);
+}
+
+export function durationLabel(ms: number) {
+  if (ms > 0 && ms < 1000) return "不到 1 秒";
+  const seconds = Math.floor(ms / 1000);
+  return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+}
+
+export function suggestedStart(pair: TrainingPair, last: TrainingRecord | undefined, bpm: number) {
+  const adjusted = !last ? pair.startBpm : last.rating === "hard" ? last.bpm * 0.85 :
+    last.rating === "easy" ? last.bpm + 5 : last.bpm;
+  return Math.max(30, Math.min(bpm, Math.round(adjusted)));
+}
+
+/** Rank from previous days so completing a task doesn't remove it from today's
+ * list. Track progress from this local day only, including fixed-speed drills. */
+export function dailyTraining(pairs: TrainingPair[], records: TrainingRecord[], bpm: number, now: number) {
+  const today = dayStart(now);
+  const history = new Map<string, TrainingRecord[]>();
+  for (const r of records) {
+    if (r.at > now) continue;
+    if (!history.has(r.key)) history.set(r.key, []);
+    history.get(r.key)!.push(r);
+  }
+  return pairs.map(pair => {
+    const past = history.get(pair.key) ?? [];
+    const previous = past.find(r => r.at < today && (r.loops || r.rating));
+    const last = past.find(r => r.loops || r.rating);
+    const done = past.filter(r => r.at >= today).reduce((n, r) => n + r.loops, 0);
+    const days = previous ? Math.max(1, Math.round((today - dayStart(previous.at)) / 86400000)) : 0;
+    const priority = pair.score + (!previous ? 20 :
+      (previous.rating === "hard" ? 65 : previous.rating === "easy" ? -30 : 0) + Math.min(36, days * 4));
+    const goal = previous?.rating === "hard" ? 6 : pair.stars >= 4 ? 5 : 3;
+    const reason = done >= goal ? "已完成" : done > 0 ? "继续练习" :
+      !previous ? "初次练习" : previous.rating === "hard" ? "上次吃力" :
+      days >= 3 ? "间隔 " + days + " 天" : "巩固换指";
+    const startBpm = suggestedStart(pair, last, bpm);
+    return { pair, done, goal, reason, priority, startBpm, last };
+  }).sort((a, b) => b.priority - a.priority || b.pair.score - a.pair.score).slice(0, 3);
+}

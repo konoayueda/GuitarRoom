@@ -1,0 +1,100 @@
+.finger-demo {
+  border-bottom: 1px solid #dedacf;
+  color: var(--room-forest);
+  font-size: 13px;
+  margin-bottom: 3px;
+}
+.finger-demo .fd-toggle {
+  width: 100%;
+  min-height: 41px;
+  border-radius: 5px;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+.fd-toggle > svg { flex: none; }
+.fd-toggle > span {
+  margin-left: auto;
+  padding-left: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 500;
+  color: var(--room-muted);
+}
+.fd-toggle[aria-expanded=true] > svg:last-child { transform: rotate(180deg); }
+.fd-player {
+  border: 1px solid #e0dccf;
+  background: var(--card);
+  margin: 0 0 10px;
+  border-radius: 7px;
+  padding: 6px 9px 9px;
+}
+.fd-board {
+  display: block;
+  margin: auto;
+  width: min(100%, 256px);
+  font: 13px var(--font-sans), sans-serif;
+  fill: #645a4b;
+}
+.fd-board [data-finger] { color: #aa482f; }
+.fd-board [data-action=hold] { color: #315741; }
+.fd-board [data-action=compare] { color: #6e685d; }
+.fd-caption {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 46px;
+  color: #453f36;
+  line-height: 1.45;
+}
+.fd-caption strong {
+  border-radius: 5px;
+  flex: none;
+  background: var(--room-wash);
+  padding: 3px 7px;
+  color: var(--room-forest);
+  font-size: 12px;
+  font-weight: 600;
+}
+.fd-caption small {
+  flex: none;
+  font-size: 12px;
+  margin-left: auto;
+  color: var(--room-muted);
+}
+.fd-progress {
+  background: #ece7da;
+  border-radius: 3px;
+  overflow: hidden;
+}
+.fd-progress i {
+  display: block;
+  height: 3px;
+  background: #50755d;
+  transform-origin: left;
+}
+.fd-controls {
+  display: flex;
+  margin-block: 9px 6px;
+  gap: 5px;
+}
+.fd-controls button {
+  min-width: 40px;
+  min-height: 40px;
+  border-radius: 6px;
+  border: 1px solid #ddd8cc;
+}
+.fd-controls .fd-play {
+  flex: 1;
+  min-width: 0;
+  border-color: var(--room-forest);
+  background: var(--room-forest);
+  color: var(--card);
+}
+.finger-demo .fd-controls .fd-play:hover:enabled { background: #24352a; }
+.fd-player p { color: var(--room-muted); font-size: 12px; line-height: 1.6; }
+.finger-demo button:focus-visible { outline-offset: 1px; }
+@media (pointer: coarse) {
+  .finger-demo .fd-toggle, .fd-controls button { min-height: 44px; }
+  .fd-controls button { min-width: 44px; }
+}

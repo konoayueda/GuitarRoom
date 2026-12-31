@@ -39,6 +39,7 @@ import type { RecognitionDraft } from "@/lib/recognition";
 import type { Arrangement } from "@/lib/arrangement";
 import ChordLab from "./chord-lab";
 import { clearPractice } from "@/lib/practice-position";
+import { clearJournal } from "@/lib/training-journal";
 import type { PracticeSegment, SaveSegments } from "@/lib/practice-segments";
 import { LibraryNav, LibraryFeature, LibraryEntry } from "./score-library";
 import BackupExportDialog from "./backup-export-dialog";
@@ -242,6 +243,7 @@ export default function GuitarRoom() {
         confirmedDeletedIds.current.add(id);
         notes.remove(current);
         clearPractice(id);
+        clearJournal(id);
         ref.current = ref.current.filter((s) => s.id !== id);
         setScores(ref.current);
         persisted.current.delete(id);

@@ -10,6 +10,7 @@ import {
   Pause,
   Check,
   Hand,
+  ChartNoAxesColumnIncreasing,
   Undo2,
 } from "lucide-react";
 import { Choice } from "./room-controls";
@@ -17,6 +18,8 @@ import ArrangementPreview from "./arrangement-preview";
 import LyricFontSizeControl from "./lyric-font-size-control";
 import { useGuidedPlayer } from "@/hooks/use-guided-player";
 import ChordCoach from "./chord-coach";
+import TrainingRoom, { TrainingStrip } from "./training-room";
+import { saveRecord, type TrainingRecord, type Rating } from "@/lib/training-journal";
 import PracticeSegments from "./practice-segments";
 import type { CountInBars } from "@/lib/count-in";
 import {
@@ -102,11 +105,24 @@ export default function ArrangementReader({
   const readingLyricFontSize =
     lyricFontOverride.scoreId === score.id ? lyricFontOverride.size : undefined;
   const area = useRef<HTMLDivElement>(null);
+  const [trainingOpen, setTrainingOpen] = useState(false);
+  const [lastRun, setLastRun] = useState<TrainingRecord>();
+  function recordRun(record: TrainingRecord) {
+    if (!saveRecord(score.id, record)) toast.warning("浏览器无法保存，记录仅在本次打开期间保留。");
+    setLastRun(record);
+  }
+  function rateRun(record: TrainingRecord, rating: Rating) {
+    const updated = { ...record, rating };
+    if (!saveRecord(score.id, updated)) toast.warning("浏览器无法保存本次自评。");
+    setLastRun(last => last?.id === record.id ? updated : last);
+  }
   const guide = useGuidedPlayer({
     value, capo: score.capo, active, range, loop, stopPlayback,
+    analyzing: trainingOpen, onRecord: recordRun,
     settings: { part, rate, countIn },
     locateBar,
     onStart() {
+      setLastRun(undefined);
       setScrolling(false);
       setChoosingEnd(false);
       onPlay();
@@ -158,6 +174,7 @@ export default function ArrangementReader({
   }, [active, guide.practicing, score, draft, drill, example, range, rate, loop, part, countIn, span, preferredId]);
   const stop = player.stop;
   const escape = useEffectEvent(() => {
+    if (trainingOpen) return;
     guide.stopHere();
     guide.panel.setExpanded(false);
   });
@@ -228,6 +245,11 @@ export default function ArrangementReader({
             aria-pressed={guide.show} aria-label="换指指导" onClick={guide.toggle}>
             <Hand size={15} />换指<span>指导</span>
           </button>}
+          {!invalid && <button type="button" className="train-open" aria-label="智能训练"
+            aria-haspopup="dialog" disabled={player.playing}
+            onClick={() => { setScrolling(false); setTrainingOpen(true); }}>
+            <ChartNoAxesColumnIncreasing size={16}/><span>智能</span>训练
+          </button>}
         </div>
         <div className="tool-group">
           <Choice
@@ -259,6 +281,15 @@ export default function ArrangementReader({
           />
         </div>
       </div>}
+      {trainingOpen && active && !invalid && <TrainingRoom
+        scoreId={score.id} title={score.title} bpm={value.bpm} meter={value.meter}
+        scope={(range ? "第 " + (start + 1) + "–" + (end + 1) + " 小节" : "整曲") +
+          (current.part === "vocal" ? " · 当前仅播放唱音" : "")}
+        pairs={guide.trainingPairs} initialKey={drill?.info.key} initialTempo={drill?.tempo}
+        rate={rateRun} close={() => setTrainingOpen(false)}
+        preview={pair => { setTrainingOpen(false); guide.previewPair(pair); }}
+        start={(pair, tempo) => { setTrainingOpen(false); guide.train(pair, tempo); }}
+      />}
       {draft && (
         <div className="arrangement-reading-draft">
           正在预览未保存的修改。请在「写谱」中保存编排，以便下次继续练习。
@@ -306,6 +337,8 @@ export default function ArrangementReader({
       </div>
       {coachVisible && <ChordCoach {...guide.panel} />}
       </div>
+      {drill && <TrainingStrip stats={player.training} tempo={drill.tempo}
+        playing={player.playing} last={lastRun} rate={rateRun}/>}
       {count > 0 && <div className="arrangement-reading-transport">
         {player.counting && (
           <div className="count-in-display" data-count-in={player.counting.remaining}
@@ -375,13 +408,16 @@ export default function ArrangementReader({
           />
         </div>}
         </>}
-        <div className="practice-rate">
+        {drill?.tempo ? <button type="button" disabled={player.playing}
+          className="button secondary-button train-tempo" onClick={() => setTrainingOpen(true)}>
+          渐进 {guide.bpm} / {drill.tempo.targetBpm} BPM
+        </button> : <div className="practice-rate">
           <Choice label="跟练速度" value={String(current.rate)} disabled={player.playing}
             onChange={v => drill ? guide.adjustDrill({ rate: Number(v) }) : setRate(Number(v))}
             options={[{value:"0.5",label:"0.5×"},{value:"0.75",label:"0.75×"},{value:"1",label:"原速"}]}
           />
           <strong>{guide.bpm} BPM</strong>
-        </div>
+        </div>}
         <Choice
           className="practice-count-in"
           label="预备拍"

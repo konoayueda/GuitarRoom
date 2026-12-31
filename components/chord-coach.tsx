@@ -11,6 +11,7 @@ import type { useGuidedPlayer } from "@/hooks/use-guided-player";
 import { ChordDiagram } from "./chord-transition";
 import { landingPriority, priorityStrings } from "@/lib/landing-priority";
 import PickingGuide, { groupAt, shortPriority } from "./picking-guide";
+import FingerDemo from "./finger-demo";
 
 type Props = ReturnType<typeof useGuidedPlayer>["panel"];
 const fingers = ["", "食指", "中指", "无名指", "小指"];
@@ -136,12 +137,12 @@ export default function ChordCoach({
         <div className="coach-heading">
           <Hand size={17} />
           <h2>{drill ? "换指专项" : "换指指导"}</h2>
-          {drill ? <span>第 {pass} 遍</span> : outside ? <span>选段外预览</span>
+          {drill ? <span>{playing ? "第 " + pass + " 遍" : "已停止"}</span> : outside ? <span>选段外预览</span>
             : playing ? <span>跟随播放</span> : capo > 0 ? <span>Capo {capo}</span> : null}
           <button type="button" className="coach-collapse" aria-label="收起换指详情"
             onClick={() => setExpanded(false)}><X size={18} /></button>
         </div>
-        <div className="coach-content">
+        <div className="coach-content" key={drill ? "drill" : "read"}>
           <div className="coach-pair">
             <Diagram point={current} meter={meter} held={held} priority={inspectCurrent ? priority : undefined} />
             <ArrowRight className="coach-arrow" size={19} />
@@ -162,6 +163,7 @@ export default function ChordCoach({
             live={live} active={active} />}
           {conflict && <p className="coach-note">指号与弦品有冲突，标问号的位置请核对指法。</p>}
           {notice && <p className="coach-note">{notice}</p>}
+          {from && to && !gap && !repeat && <FingerDemo from={from} to={to} />}
           {steps.length > 0 && (
             <div className="coach-steps" aria-label="手指动作">
               {(landing?.overrides || !!landing?.sustained.length) &&

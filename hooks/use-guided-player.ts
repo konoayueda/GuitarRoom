@@ -8,10 +8,19 @@ import { buildDrillPlayback } from "@/lib/drill-playback";
 import { buildPickingOrder } from "@/lib/picking-order";
 import { useArrangementPlayer, type PlaybackPart } from "@/components/arrangement-player";
 import type { CountInBars } from "@/lib/count-in";
+import { analyzeTraining, pairKey, type TrainingPair } from "@/lib/training-analysis";
+import { makeRecord, type DrillInfo, type TrainingRecord } from "@/lib/training-journal";
+import type { TrainingStats, TrainingTempo } from "@/lib/training-tempo";
 
 type Settings = { rate: number; countIn: CountInBars; part: PlaybackPart };
 type Focus = { source: PlaybackPlan; plan: PlaybackPlan; tick: number };
-type Drill = { source: PlaybackPlan; plan: PlaybackPlan; settings: Settings };
+type Drill = {
+  source: PlaybackPlan;
+  plan: PlaybackPlan;
+  settings: Settings;
+  info: DrillInfo;
+  tempo?: TrainingTempo;
+};
 
 function indexChords(plan: PlaybackPlan) {
   const points = buildChordTimeline(plan);
@@ -25,7 +34,7 @@ function indexChords(plan: PlaybackPlan) {
 // A drill is a temporary transport over the score. It never rewrites the A/B
 // range, the named segment or its saved settings.
 export function useGuidedPlayer({
-  value, capo, range, loop, active, stopPlayback, settings, locateBar, onStart,
+  value, capo, range, loop, active, stopPlayback, settings, locateBar, onStart, onRecord, analyzing,
 }: {
   value: Arrangement;
   capo: number;
@@ -36,6 +45,8 @@ export function useGuidedPlayer({
   settings: Settings;
   locateBar: (id: string) => void;
   onStart: () => void;
+  onRecord: (record: TrainingRecord) => void;
+  analyzing: boolean;
 }) {
   const [enabled, setEnabled] = useState(true);
   const [expanded, setExpanded] = useState(false);
@@ -75,6 +86,9 @@ export function useGuidedPlayer({
   const analyze = show && active;
   const order = useMemo(() => analyze ? buildPickingOrder(plan, value, capo) : undefined,
     [analyze, plan, value, capo]);
+  const trainingPairs = useMemo(() => analyzing && active
+    ? analyzeTraining(source, value, capo, loop, plan === source ? order : undefined) : [],
+    [analyzing, active, source, value, capo, loop, plan, order]);
   const previewEventId = here?.event.chord ? here.event.id : cue.current?.event.event.id;
 
   function inspect(id: string) {
@@ -103,30 +117,57 @@ export function useGuidedPlayer({
     locateBar(target.event.bar.bar.id);
   }
 
-  function start(next?: PlaybackPlan) {
-    const playingPlan = next ?? drill?.plan ?? source;
+  function start(training = drill) {
+    const playingPlan = training?.plan ?? source;
     if (!playingPlan.totalTicks) return;
     setExpanded(false);
     onStart();
     locateBar(playingPlan.bars[0].bar.id);
-    void player.play(playingPlan, !!next || !!drill || loop).catch(() =>
+    const run = training && {
+      tempo: training.tempo,
+      onFinish(stats: TrainingStats) {
+        const record = makeRecord(training.info, training.tempo?.startBpm ?? sounding.bpm,
+          !!training.tempo, stats);
+        if (record) onRecord(record);
+      },
+    };
+    void player.play(playingPlan, !!training || loop, run).catch(() =>
       toast.error("暂时无法启动试听，请检查浏览器声音设置。"),
     );
   }
 
-  function enterDrill() {
-    if (drill || !canDrill || !cue.current || !cue.next || player.counting) return;
-    const slice = buildDrillPlayback(value, plan, {
-      startTick: cue.current.startTick,
-      endTick: Math.min(cue.next.endTick, cue.next.event.bar.endTick) + (cue.wraps ? plan.totalTicks : 0),
+  function train(pair?: TrainingPair, tempo?: TrainingTempo) {
+    if (player.counting || (pair ? player.playing : drill || !canDrill)) return;
+    const from = pair?.from ?? cue.current;
+    const to = pair?.to ?? cue.next;
+    if (!from || !to) return;
+    const base = pair ? source : plan;
+    const slice = buildDrillPlayback(value, base, {
+      startTick: from.startTick,
+      endTick: Math.min(to.endTick, to.event.bar.endTick) + ((pair?.wraps ?? cue.wraps) ? base.totalTicks : 0),
     });
     if (!slice.totalTicks) {
       toast.error("换指范围已变动，请重新点选谱面和弦。");
       return;
     }
-    setFocus({ source, plan, tick: cue.current.startTick });
-    setSession({ source, plan: slice, settings });
-    start(slice);
+    const info = {
+      key: pairKey(from.chord, to.chord), from: from.chord.name, to: to.chord.name,
+      fromBar: from.event.bar.number, toBar: to.event.bar.number,
+    };
+    const next = { source, plan: slice, settings: current, info, tempo };
+    setFocus({ source, plan: base, tick: from.startTick });
+    setEnabled(true);
+    setSession(next);
+    start(next);
+  }
+
+  function previewPair(pair: TrainingPair) {
+    if (player.playing) return;
+    setSession(undefined);
+    setEnabled(true);
+    setExpanded(true);
+    setFocus({ source, plan: source, tick: pair.from.startTick });
+    requestAnimationFrame(() => locateBar(pair.from.event.bar.bar.id));
   }
 
   function leaveDrill() {
@@ -143,10 +184,10 @@ export function useGuidedPlayer({
   }
 
   return {
-    player, start, stopHere, leaveDrill, inspect, show, drill,
+    player, start, stopHere, leaveDrill, inspect, show, drill, trainingPairs, train, previewPair,
     practicing: !!player.position && player.position.event.bar ===
       source.bars[player.position.event.bar.occurrenceIndex],
-    bpm: sounding.bpm, current, expanded,
+    bpm: player.training?.bpm ?? drill?.tempo?.startBpm ?? sounding.bpm, current, expanded,
     toggle() {
       if (!points.length) {
         toast.info(range ? "选段没有和弦标记，可改练整曲或点选谱面和弦。" : "请先在「写谱」中添加和弦，才能查看换指指导。");
@@ -164,7 +205,7 @@ export function useGuidedPlayer({
       cue, meter: value.meter, capo, outside, gap: chordGap(cue, points[0], plan.totalTicks),
       order, tick, prior, muted: current.part === "vocal",
       playing: player.playing, counting: !!player.counting, pass: player.position?.loopPass ?? 1,
-      drill: !!drill, canDrill, enterDrill, leaveDrill,
+      drill: !!drill, canDrill, enterDrill: () => train(), leaveDrill,
       hasBefore: !!before, hasAfter: !!after, browse,
       expanded, setExpanded,
     },

@@ -10,6 +10,8 @@ import "./count-in.css";
 import "./chord-coach.css";
 import "./coach-diagrams.css";
 import "./picking-guide.css";
+import "./finger-demo.css";
+import "./training.css";
 export const metadata: Metadata = {
   title: "弦间 · 个人吉他练习室",
   description: "收藏一份曲谱，留下一段练习。你的私人吉他练习室。",

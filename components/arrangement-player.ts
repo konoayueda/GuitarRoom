@@ -10,11 +10,15 @@ import {
 import {
   buildPlayback,
   buildPlaybackAttacks,
-  tickSeconds,
   type Arrangement,
   type PlaybackEvent,
   type PlaybackPlan,
 } from "@/lib/arrangement";
+import {
+  createTrainingClock,
+  type TrainingRun,
+  type TrainingStats,
+} from "@/lib/training-tempo";
 
 import { vocalPlayback } from "@/lib/vocal-score";
 export type PlaybackPart = "both" | "guitar" | "vocal";
@@ -23,6 +27,7 @@ export type PlaybackPosition = {
   event: PlaybackEvent;
   tickInBar: number;
   loopPass: number;
+  training?: TrainingStats;
 };
 export function startArrangementAudio(
   plan: PlaybackPlan,
@@ -34,9 +39,10 @@ export function startArrangementAudio(
   part: PlaybackPart = "both",
   countIn: CountInBars = 0,
   onCountIn?: (beat: CountInBeat | null) => void,
+  training?: TrainingRun,
 ) {
-  const ctx = audioContext(),
-    seconds = tickSeconds(arrangement.bpm);
+  const ctx = audioContext();
+  const clock = createTrainingClock(plan.totalTicks, arrangement.bpm, training?.tempo);
   const sources = new Set<AudioBufferSourceNode | OscillatorNode>();
   const notes = [
     ...(part === "vocal"
@@ -53,11 +59,13 @@ export function startArrangementAudio(
         }))),
   ].sort((a, b) => a.startTick - b.startTick);
   // Expanding dense arrangements can consume the entire scheduling lead time.
-  const intro = countInPlan(arrangement, countIn);
+  const intro = countInPlan({ meter: arrangement.meter, bpm: clock.startBpm }, countIn);
   const introAt = ctx.currentTime + 0.07;
   const startAt = introAt + intro.duration;
+  const onePass = clock.cycle(1).start;
   let cursor = 0,
     pass = 0,
+    cycle = clock.cycle(0),
     last = -1,
     shown = -1,
     frame = 0,
@@ -87,15 +95,15 @@ export function startArrangementAudio(
       if (cursor >= notes.length) {
         if (!loop) return;
         cursor = 0;
-        pass++;
+        cycle = clock.cycle(++pass);
       }
       const note = notes[cursor],
-        at = startAt + (pass * plan.totalTicks + note.startTick) * seconds;
+        at = startAt + cycle.start + note.startTick * cycle.seconds;
       // Schedule the first attack with the clicks, before the UI starts
       // counting. All subsequent attacks retain the normal look-ahead.
       if (at >= now + 0.12 && !(countIn && !pass && note.startTick === 0)) return;
       if (at >= now - 0.025) {
-        const end = at + note.gateTicks * seconds;
+        const end = at + note.gateTicks * cycle.seconds;
         const start =
           Math.max(now, at) +
           Math.min(
@@ -108,9 +116,19 @@ export function startArrangementAudio(
     }
   }
   const timer = setInterval(schedule, 25);
-  function close() {
+  function interrupted() {
+    if (closed || ctx.state === "running") return;
+    close();
+    onEnd();
+  }
+  function close(report = true) {
     if (closed) return;
     closed = true;
+    // Sample the audio clock here rather than using the previous paint.
+    // Stopping between frames can complete another loop. Count-in and any
+    // time spent waiting for audioContext.resume() are before startAt.
+    const elapsed = ctx.currentTime - startAt;
+    if (training) ctx.removeEventListener("statechange", interrupted);
     clearInterval(timer);
     cancelAnimationFrame(frame);
     for (const source of sources) {
@@ -119,12 +137,16 @@ export function startArrangementAudio(
       } catch {}
     }
     sources.clear();
+    if (report && training && elapsed > 0) {
+      const stats = clock.stats(loop ? elapsed : Math.min(elapsed, onePass));
+      if (stats.elapsedMs) training.onFinish(stats);
+    }
   }
   function paint() {
     if (closed) return;
     const now = ctx.currentTime;
-    const absolute = Math.floor((now - startAt) / seconds);
-    if (absolute < 0 && countIn) {
+    const elapsed = now - startAt;
+    if (elapsed < 0 && countIn) {
       const index = Math.min(
         intro.beats.length - 1,
         Math.max(0, Math.floor((now - introAt) / intro.interval)),
@@ -137,14 +159,20 @@ export function startArrangementAudio(
       shown = -1;
       onCountIn?.(null);
     }
-    if (!loop && absolute >= plan.totalTicks) {
-      close();
-      onEnd();
-      return;
-    }
-    if (absolute >= 0 && absolute !== last) {
+    if (elapsed >= 0) {
+      const point = clock.position(elapsed);
+      const { completedLoops, tick } = point;
+      if (!loop && completedLoops) {
+        close();
+        onEnd();
+        return;
+      }
+      const absolute = completedLoops * plan.totalTicks + tick;
+      if (absolute === last) {
+        frame = requestAnimationFrame(paint);
+        return;
+      }
       last = absolute;
-      const tick = absolute % plan.totalTicks;
       const entry = plan.events.find(
         (e) => tick >= e.startTick && tick < e.endTick,
       );
@@ -152,12 +180,14 @@ export function startArrangementAudio(
         onPosition({
           event: entry,
           tickInBar: tick - entry.bar.startTick,
-          loopPass: Math.floor(absolute / plan.totalTicks) + 1,
+          loopPass: completedLoops + 1,
+          ...(training ? { training: clock.stats(elapsed, point) } : {}),
         });
     }
     frame = requestAnimationFrame(paint);
   }
   try {
+    if (training) ctx.addEventListener("statechange", interrupted);
     intro.beats.forEach(({ accent }, index) => {
       track(scheduleCountInClick(ctx, introAt + index * intro.interval, accent));
     });
@@ -168,7 +198,8 @@ export function startArrangementAudio(
     }
     frame = requestAnimationFrame(paint);
   } catch (error) {
-    close();
+    // A failed audio setup never establishes a training session.
+    close(false);
     throw error;
   }
   return close;
@@ -186,6 +217,7 @@ export function useArrangementPlayer(
 ) {
   const [playing, setPlaying] = useState(false),
     [counting, setCounting] = useState<CountInBeat | null>(null),
+    [initialTraining, setInitialTraining] = useState<TrainingStats | null>(null),
     [position, setPosition] = useState<PlaybackPosition | null>(null);
   const dispose = useRef<(() => void) | null>(null),
     generation = useRef(0);
@@ -197,6 +229,7 @@ export function useArrangementPlayer(
     dispose.current = null;
     setPlaying(false);
     setCounting(null);
+    setInitialTraining(null);
     setPosition(null);
   }, []);
   useEffect(() => {
@@ -224,7 +257,7 @@ export function useArrangementPlayer(
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (stopWhen) stop();
   }, [stopWhen, stop]);
-  async function play(override = planOverride, repeat = loop) {
+  async function play(override = planOverride, repeat = loop, training?: TrainingRun) {
     stop();
     const run = generation.current;
     const plan = override ?? buildPlayback(arrangement, range);
@@ -243,13 +276,18 @@ export function useArrangementPlayer(
         requested.current = null;
         setPlaying(false);
         setCounting(null);
+        setInitialTraining(null);
         setPosition(null);
       },
       part,
       countIn,
       setCounting,
+      training,
     );
+    if (training) setInitialTraining({
+      bpm: training.tempo?.startBpm ?? arrangement.bpm, completedLoops: 0, elapsedMs: 0,
+    });
     setPlaying(true);
   }
-  return { playing, counting, position, play, stop };
+  return { playing, counting, position, play, stop, training: position?.training ?? initialTraining };
 }
