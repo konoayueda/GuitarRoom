@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   ScanLine,
   Plus,
@@ -8,6 +8,9 @@ import {
   Check,
   LoaderCircle,
   Crop,
+  Play,
+  Square,
+  Music2,
 } from "lucide-react";
 import {
   Dialog,
@@ -19,12 +22,16 @@ import {
 import { Choice } from "./room-controls";
 import ChordVoicing from "./chord-voicing-editor";
 import { CHORDS } from "@/lib/chords";
-import { type Arrangement } from "@/lib/arrangement";
+import { EMPTY_ARRANGEMENT, beatLabel, type Arrangement } from "@/lib/arrangement";
+import { retimeBar, resizeBarGrid } from "@/lib/tab-timing";
+import { previewRecognition, suggestedProgression } from "@/lib/recognition-batch";
+import { useArrangementPlayer } from "./arrangement-player";
 import {
   recognitionIssues,
   recognizedFret,
   recognizedChord,
   recognitionBeatCount,
+  recognitionUnit,
   type RecognitionDraft,
   type RecognizedBar,
   type RecognizedNote,
@@ -38,6 +45,10 @@ export default function RecognitionReview({
   onChange,
   onAppend,
   onReselect,
+  onAddCrop,
+  onArrange,
+  bpm,
+  capo,
   onDiscard,
   progress,
   error,
@@ -48,6 +59,10 @@ export default function RecognitionReview({
   onChange: (draft: RecognitionDraft) => void;
   onAppend: () => void;
   onReselect: () => void;
+  onAddCrop: () => void;
+  onArrange: (progression: string, meter: Arrangement["meter"]) => void;
+  bpm: number;
+  capo: number;
   onDiscard: () => void;
   progress?: RecognitionProgress;
   error?: string;
@@ -57,7 +72,30 @@ export default function RecognitionReview({
   const bar = draft?.bars.find((b) => b.id === barId) ?? draft?.bars[0];
   const index = draft?.bars.findIndex((b) => b.id === bar?.id) ?? 0;
   const selected = bar?.notes.find((n) => n.id === noteId) ?? bar?.notes[0];
-  const limit = draft ? recognitionBeatCount(draft.meter) : 8;
+  const source = bar?.source ?? draft;
+  const grid = bar?.grid ?? 8;
+  const unit = recognitionUnit(grid);
+  const division = (draft?.meter === "6/8" ? 12 : 24) / unit;
+  const limit = draft ? recognitionBeatCount(draft.meter, grid) : 8;
+  const preview = useMemo(() => {
+    if (!draft || !bar || !open || progress || error) return;
+    try { return previewRecognition(draft, bar, bpm); }
+    catch { return { issue: "请检查本小节的音符、拍点及指型。" }; }
+  }, [draft, bar, bpm, open, progress, error]);
+  const player = useArrangementPlayer(preview?.music ?? EMPTY_ARRANGEMENT, capo, open, undefined, false);
+  const progression = draft ? suggestedProgression(draft.bars) : "";
+  const checked = draft?.bars.map(b => !recognitionIssues({ ...draft, bars: [b] }).length) ?? [];
+  const next = checked.findIndex((_, i) => i > index && !checked[i]);
+  const pending = next < 0 ? checked.indexOf(false) : next;
+  function selectBar(id: string) {
+    player.stop();
+    setBarId(id);
+    setNoteId("");
+    requestAnimationFrame(() => {
+      document.querySelector<HTMLElement>('.recognition-bars button[aria-pressed="true"]')
+        ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    });
+  }
   const issues = draft ? recognitionIssues(draft) : [];
   function patchBar(patch: Partial<RecognizedBar>) {
     if (draft && bar)
@@ -99,6 +137,7 @@ export default function RecognitionReview({
       stringIndex: 0,
       fret: null,
       tick: null,
+      manual: true,
       confidence: 0,
       reviewed: false,
     };
@@ -112,10 +151,7 @@ export default function RecognitionReview({
   const choose = (id: string) => {
     setNoteId(id);
   };
-  const tickLabel = (tick: number) =>
-    draft?.meter === "6/8"
-      ? `第 ${tick + 1} 个八分拍点`
-      : `第 ${Math.floor(tick / 2) + 1} 拍${tick % 2 ? "后半" : ""}`;
+  const tickLabel = (tick: number) => beatLabel(tick * unit, draft?.meter);
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="recognition-dialog">
@@ -127,7 +163,7 @@ export default function RecognitionReview({
           <DialogDescription>
             {progress
               ? "正在读取框选片段，原谱保持不变。"
-              : "先对照原图核对音符与节奏，再加入可编辑谱面。"}
+              : draft && !error ? `已核对 ${checked.filter(Boolean).length} / ${draft.bars.length} 小节 · 先试听，再对照原图确认音符与节奏。` : "可以重新框选清晰的一行。"}
           </DialogDescription>
         </DialogHeader>
         {progress ? (
@@ -152,8 +188,9 @@ export default function RecognitionReview({
               <Crop size={16} />
               重新框选
             </button>
+            {draft && <button type="button" className="button secondary-button" onClick={() => onOpenChange(false)}>保留原草稿并关闭</button>}
           </div>
-        ) : draft && bar ? (
+        ) : draft && bar && source ? (
           <>
             <div className="recognition-controls">
               <div
@@ -166,16 +203,10 @@ export default function RecognitionReview({
                     key={b.id}
                     aria-pressed={b.id === bar.id}
                     aria-label={`核对第 ${i + 1} 小节`}
-                    onClick={() => {
-                      setBarId(b.id);
-                      setNoteId("");
-                    }}
+                    onClick={() => selectBar(b.id)}
                   >
-                    {b.notesConfirmed && b.rhythmConfirmed ? (
-                      <Check size={12} />
-                    ) : (
-                      <span>{i + 1}</span>
-                    )}
+                    {checked[i] && <Check size={12} />}
+                    <span>{i + 1}</span>
                     第 {i + 1} 小节
                   </button>
                 ))}
@@ -187,19 +218,7 @@ export default function RecognitionReview({
                   onChange({
                     ...draft,
                     meter: v as Arrangement["meter"],
-                    bars: draft.bars.map((b) => ({
-                      ...b,
-                      rhythmConfirmed: false,
-                      notes: b.notes.map((n) => ({
-                        ...n,
-                        tick:
-                          n.tick !== null &&
-                          n.tick <
-                            recognitionBeatCount(v as Arrangement["meter"])
-                            ? n.tick
-                            : null,
-                      })),
-                    })),
+                    bars: draft.bars.map(b => resizeBarGrid(b, v as Arrangement["meter"], b.grid ?? 8)),
                   })
                 }
                 options={["4/4", "3/4", "6/8"].map((v) => ({
@@ -209,43 +228,69 @@ export default function RecognitionReview({
               />
             </div>
             <div className="recognition-body">
+              <div className="scan-toolbar">
+                <label>拍点网格
+                  <select value={grid} aria-label="本小节拍点网格"
+                    onChange={e => patchBar(resizeBarGrid(bar, draft.meter, Number(e.target.value) as 8 | 16))}>
+                    <option value={8}>八分音符</option>
+                    <option value={16}>十六分音符</option>
+                  </select>
+                </label>
+                <div className="scan-segment" role="group" aria-label="重新推算本小节拍点">
+                  {(["spacing", "even"] as const).map(method =>
+                    <button type="button" key={method}
+                      title="重新推算本小节的音符和换和弦拍点，需重新确认"
+                      aria-pressed={bar.timing === method}
+                      onClick={() => patchBar(retimeBar(bar, draft.meter, grid, method))}>
+                      {method === "spacing" ? "按间距重排" : "均分重排"}
+                    </button>)}
+                </div>
+                <button type="button" className="button secondary-button scan-audition"
+                  disabled={!preview?.music}
+                  title={preview?.issue ?? `${bpm} BPM · Capo ${capo}`}
+                  onClick={() => player.playing ? player.stop() : void player.play()}>
+                  {player.playing ? <><Square size={13}/>停止试听</> : <><Play size={13}/>试听本小节</>}
+                </button>
+                {pending >= 0 && pending !== index && <button type="button" className="scan-next"
+                  onClick={() => selectBar(draft.bars[pending].id)}>下一待核对 <ArrowRight size={14}/></button>}
+              </div>
               <div className="recognition-compare">
                 <section className="recognition-source">
                   <header>
                     <strong>原图片段</strong>
                     <span>
-                      原谱第 {draft.pageNumber} 页 · 第 {index + 1} 小节
+                      原谱第 {source.pageNumber} 页{source.line && ` · 第 ${source.line} 行`} · 第 {index + 1} 小节
                     </span>
                   </header>
                   <svg
-                    viewBox={`${Math.max(0, bar.x * draft.width - 8)} 0 ${bar.w * draft.width + 16} ${draft.height}`}
+                    viewBox={`${Math.max(0, bar.x * source.width - 8)} 0 ${bar.w * source.width + 16} ${source.height}`}
                     role="group"
                     aria-label="识别原图对照"
                   >
                     <defs>
                       <clipPath id={"source-crop-" + bar.id}>
                         <rect
-                          x={Math.max(0, bar.x * draft.width - 8)}
+                          x={Math.max(0, bar.x * source.width - 8)}
                           y="0"
-                          width={bar.w * draft.width + 16}
-                          height={draft.height}
+                          width={bar.w * source.width + 16}
+                          height={source.height}
                         />
                       </clipPath>
                     </defs>
                     <g clipPath={"url(#source-crop-" + bar.id + ")"}>
                       <image
-                        href={draft.image}
+                        href={source.image}
                         x="0"
                         y="0"
-                        width={draft.width}
-                        height={draft.height}
+                        width={source.width}
+                        height={source.height}
                       />
-                      {bar.notes.map((n, i) => (
+                      {bar.notes.filter(n => !n.manual).map((n, i) => (
                         <g
                           key={n.id}
                           role="button"
                           tabIndex={0}
-                          aria-label={`原图音符 ${i + 1}，${n.fret ?? "待识别"} 品`}
+                          aria-label={`原图音符 ${i + 1}，${n.marker === "cross" ? "按和弦拨弦" : (n.fret ?? "待识别") + " 品"}`}
                           onClick={() => choose(n.id)}
                           onKeyDown={(e) => {
                             if (e.key === "Enter" || e.key === " ") {
@@ -260,22 +305,22 @@ export default function RecognitionReview({
                           }
                         >
                           <rect
-                            x={n.x * draft.width - 3}
-                            y={n.y * draft.height - 3}
-                            width={n.w * draft.width + 6}
-                            height={n.h * draft.height + 6}
+                            x={n.x * source.width - 3}
+                            y={n.y * source.height - 3}
+                            width={n.w * source.width + 6}
+                            height={n.h * source.height + 6}
                             rx="2"
                           />
                         </g>
                       ))}
                     </g>
                   </svg>
-                  <p>可能误读或漏读，请对照原图；点框校正数字。</p>
+                  <p>点原图标记校正音符，橙框表示需要重点核对。</p>
                 </section>
                 <section className="recognition-notation">
                   <header>
                     <strong>识别草稿</strong>
-                    <span>{bar.notes.length} 个音符 · 点击数字校正</span>
+                    <span>{bar.notes.length} 个音符 · {bpm} BPM · Capo {capo}</span>
                   </header>
                   <svg
                     viewBox="0 0 420 190"
@@ -307,13 +352,13 @@ export default function RecognitionReview({
                         textAnchor="middle"
                         className="recognition-beat"
                       >
-                        {draft.meter === "6/8"
-                          ? tick + 1
-                          : tick % 2
-                            ? "+"
-                            : tick / 2 + 1}
+                        {tick % division === 0 ? tick / division + 1 :
+                          division === 2 ? "+" : ["", "e", "+", "a"][tick % division]}
                       </text>
                     ))}
+                    {player.position && <rect className="scan-playhead"
+                      x={30 + Math.floor(player.position.tickInBar / unit) * 382 / limit}
+                      y={23} width={382 / limit} height={145} rx={4}/>}
                     {bar.notes
                       .filter((n) => n.tick !== null && n.tick < limit)
                       .map((n, i) => (
@@ -336,9 +381,9 @@ export default function RecognitionReview({
                           }
                         >
                           <rect
-                            x={30 + ((n.tick! + 0.5) * 382) / limit - 14}
+                            x={30 + ((n.tick! + 0.5) * 382) / limit - (limit > 12 ? 11 : 14)}
                             y={40 + (5 - n.stringIndex) * 23 - 12}
-                            width="28"
+                            width={limit > 12 ? 22 : 28}
                             height="24"
                             rx="4"
                           />
@@ -496,7 +541,7 @@ export default function RecognitionReview({
                   <Choice
                     label="识别和弦标记"
                     value={
-                      !bar.chordName
+                      bar.chord ? "custom" : !bar.chordName
                         ? "none"
                         : CHORDS.some((c) => c.name === bar.chordName)
                           ? bar.chordName
@@ -615,7 +660,7 @@ export default function RecognitionReview({
                       <Choice
                         label={"换和弦 " + (i + 1) + " 的和弦"}
                         value={
-                          CHORDS.some((c) => c.name === change.chordName)
+                          !change.chord && CHORDS.some((c) => c.name === change.chordName)
                             ? change.chordName
                             : "custom"
                         }
@@ -672,7 +717,7 @@ export default function RecognitionReview({
                   );
                 })}
               </div>
-              {bar.chordName && (
+              {(bar.chordName || bar.chord) && (
                 <ChordVoicing
                   chord={
                     recognizedChord(bar) ?? {
@@ -693,14 +738,25 @@ export default function RecognitionReview({
               <p className="recognition-rhythm-hint">
                 {bar.notes.some((n) => n.marker === "cross") &&
                   "× 按本小节选定和弦拨对应弦，数字使用明确品位；请核对和弦按法是否与原谱一致。"}
-                拍点目前按音符列均匀分配，请确认或修改；暂不支持自动判断复杂节奏、十六分音符和三连音。
+                {preview?.issue && <strong>{preview.issue} </strong>}
+                拍点是根据谱面位置推算的草稿。重排会重新计算本小节音符与换和弦拍点，三连音和复杂时值请在写谱中调整。
+                {progression && " 自动编排仅带入和弦名称，按新节奏等分换和弦，原草稿保留。"}
               </p>
             </div>
             <footer className="recognition-footer">
-              <button className="button secondary-button" onClick={onReselect}>
+              <button type="button" className="button secondary-button" onClick={onAddCrop} disabled={draft.bars.length >= 32}>
+                <Plus size={14} />追加框选
+              </button>
+              <button className="button secondary-button" onClick={() => {
+                if (window.confirm("重新框选成功后将替换整份识别草稿。确定继续吗？")) onReselect();
+              }}>
                 <Crop size={14} />
                 重新框选
               </button>
+              {progression && <button type="button" className="button secondary-button"
+                onClick={() => { player.stop(); onArrange(progression, draft.meter); }}>
+                <Music2 size={14}/>自动编排
+              </button>}
               <button className="button secondary-button" onClick={onDiscard}>
                 <Trash2 size={14} />
                 丢弃草稿

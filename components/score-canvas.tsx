@@ -119,6 +119,7 @@ export default function ScoreCanvas({
         signal.throwIfAborted();
         const result = document.createElement("canvas"),
           ctx = result.getContext("2d")!;
+        const maxHeight = rect.h === 1 && rect.w === 1 ? 2800 : 1400;
         if (page.type === "application/pdf") {
           const task = pdfTask.current;
           if (!task) throw new Error("请等曲谱显示完成，再开始框选。");
@@ -130,7 +131,7 @@ export default function ScoreCanvas({
             base = pdfPage.getViewport({ scale: 1, rotation });
           const scale = Math.min(
             1800 / (base.width * rect.w),
-            1400 / (base.height * rect.h),
+            maxHeight / (base.height * rect.h),
           );
           const viewport = pdfPage.getViewport({ scale, rotation });
           result.width = Math.max(1, Math.ceil(viewport.width * rect.w));
@@ -163,7 +164,7 @@ export default function ScoreCanvas({
           const sideways = page.rotation % 180 !== 0,
             bw = sideways ? image.naturalHeight : image.naturalWidth,
             bh = sideways ? image.naturalWidth : image.naturalHeight;
-          const scale = Math.min(1800 / (bw * rect.w), 1400 / (bh * rect.h)),
+          const scale = Math.min(1800 / (bw * rect.w), maxHeight / (bh * rect.h)),
             fw = bw * scale,
             fh = bh * scale;
           result.width = Math.max(1, Math.ceil(fw * rect.w));

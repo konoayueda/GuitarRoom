@@ -118,6 +118,7 @@ import {
 import type { Score } from "@/lib/models";
 import { Choice, downloadBlob } from "./room-controls";
 import { useArrangementPlayer } from "./arrangement-player";
+import AutoAccompaniment from "./auto-accompaniment";
 import ArrangementPreview, {
   type ScoreSelection,
   type ScoreContextTarget,
@@ -127,6 +128,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 
 export type ArrangementEditorHandle = {
   appendRecognition: (draft: RecognitionDraft) => void;
+  openAccompaniment: (progression: string, meter: Arrangement["meter"]) => void;
 };
 type EditorHistoryFrame = {
   arrangement: Arrangement;
@@ -252,6 +254,10 @@ export default function ArrangementEditor({
   const chordPickerTargetRef = useRef<ScoreSelection | null>(null);
   const [help, setHelp] = useState(false);
   const [settings, setSettings] = useState(false);
+  const [accompaniment, setAccompaniment] = useState<{
+    progression?: string;
+    meter?: Arrangement["meter"];
+  }>();
   const [selected, setSelected] = useState<ScoreSelection>({
     barId: "",
     eventId: "",
@@ -481,13 +487,28 @@ export default function ArrangementEditor({
         : next,
     );
   }
+  function openAccompaniment(progression?: string, meter?: Arrangement["meter"]) {
+    if (saving) return;
+    onPlay();
+    player.stop();
+    setSettings(false);
+    setAccompaniment({ progression, meter });
+  }
+  const generateButton = (
+    <button type="button" className="button secondary-button generate-section"
+      disabled={locked || value.sections.length >= 16 || bars.length >= 128}
+      onClick={() => openAccompaniment()}>
+      <Music2 size={15} />自动编排
+    </button>
+  );
   useImperativeHandle(ref, () => ({
+    openAccompaniment,
     appendRecognition(candidate) {
       if (locked) throw new Error("请等待保存完成或停止试听，再加入识别片段。");
-      if (!score.pages.some((p) => p.id === candidate.pageId))
+      if (candidate.bars.some(bar => !score.pages.some(p => p.id === (bar.source?.pageId ?? candidate.pageId))))
         throw new Error("原谱页面已移除，请重新框选识别。");
       const next = appendRecognizedSection(value, candidate);
-      change(next);
+      change(next, false, true);
       revealBar(next.sections.at(-1)!.bars[0].id);
     },
   }));
@@ -1171,6 +1192,7 @@ export default function ArrangementEditor({
     }
   }
   function editorKey(e: KeyboardEvent<HTMLElement | SVGGElement>): boolean {
+    if (accompaniment) return false;
     const target = e.target as Element;
     if (
       target.closest(
@@ -2442,6 +2464,20 @@ export default function ArrangementEditor({
       className="arrangement-editor direct-arrangement gp-arrangement"
       onKeyDown={editorKey}
     >
+      {accompaniment && active && <AutoAccompaniment
+        music={value.sections.length || !accompaniment.meter ? value : { ...value, meter: accompaniment.meter }}
+        capo={score.capo}
+        initialProgression={accompaniment.progression}
+        onClose={() => setAccompaniment(undefined)}
+        onApply={next => {
+          if (locked) return;
+          change(next, false, true);
+          setAccompaniment(undefined);
+          setLane("guitar");
+          revealBar(next.sections.at(-1)!.bars[0].id);
+          toast.success("已追加伴奏段落，可继续编辑或撤销。记得保存编排。");
+        }}
+      />}
       <ScoreChordPicker
         open={!!chordPickerTarget}
         onOpenChange={closeChordPicker}
@@ -2787,6 +2823,7 @@ export default function ArrangementEditor({
                   />
                 </label>
                 <span className="score-capo">Capo {score.capo} · 标准调弦</span>
+                {generateButton}
                 <button className="button secondary-button" onClick={() => { setSettings(false); onRecognize(); }}>
                   <ScanLine size={15} />
                   从原谱识别
@@ -2830,7 +2867,7 @@ export default function ArrangementEditor({
         <div className="arrangement-empty">
           <Music2 size={28} />
           <h3>在谱上写下第一段</h3>
-          <p>点选弦上的位置输入品位，或在小节上方加入和弦。</p>
+          <p>手动输入品位，或用和弦进行与节奏型生成伴奏。</p>
           <button
             className="button primary"
             disabled={locked}
@@ -2839,6 +2876,7 @@ export default function ArrangementEditor({
             <Plus size={16} />
             建立第一段
           </button>
+          {generateButton}
           {score.demoId !== undefined && (
             <button
               className="button secondary-button"
@@ -3093,6 +3131,7 @@ export default function ArrangementEditor({
               <Plus size={15} />
               添加段落
             </button>
+            {generateButton}
           </div>
           <aside className="gp-properties" aria-label="谱面属性">
             <header>

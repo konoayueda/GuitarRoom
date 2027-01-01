@@ -16,6 +16,8 @@ import "./right-hand.css";
 import "./rhythm-room.css";
 import "./rhythm-editor.css";
 import "./listening-room.css";
+import "./scan-room.css";
+import "./auto-accompaniment.css";
 export const metadata: Metadata = {
   title: "弦间 · 个人吉他练习室",
   description: "收藏一份曲谱，留下一段练习。你的私人吉他练习室。",

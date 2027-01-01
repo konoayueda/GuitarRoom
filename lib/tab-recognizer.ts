@@ -1,13 +1,14 @@
 "use client";
 import {
   analyseTabGeometry,
-  recognitionBeatCount,
   chordLabelsForBar,
   type RecognizedBar,
   type RecognizedNote,
 } from "./recognition";
 import { type Arrangement } from "./arrangement";
+import { inferTabTiming } from "./tab-timing";
 import type { Worker } from "tesseract.js";
+import { headerWords } from "./tab-labels";
 
 function cancelled(signal: AbortSignal) {
   if (signal.aborted) throw new DOMException("识别已取消", "AbortError");
@@ -20,7 +21,9 @@ export async function recognizeTab(
 ) {
   cancelled(signal);
   onProgress("正在查找六条弦线和小节边界…", 0.05);
-  const context = canvas.getContext("2d", { willReadFrequently: true })!;
+  cancelled(signal);
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  if (!context) throw new Error("无法读取谱面图像，请缩小识别范围后重试。");
   const geometry = analyseTabGeometry(
     context.getImageData(0, 0, canvas.width, canvas.height),
   );
@@ -104,7 +107,7 @@ export async function recognizeTab(
     cancelled(signal);
     await Promise.race([
       worker.setParameters({
-        tessedit_char_whitelist: "0123456789xX",
+        tessedit_char_whitelist: "0123456789xX×",
         tessedit_pageseg_mode: PSM.SINGLE_WORD,
         user_defined_dpi: "300",
       }),
@@ -156,7 +159,8 @@ export async function recognizeTab(
       const confidence = symbols.length
         ? Math.min(...symbols.map((s) => s.confidence))
         : result.data.confidence;
-      const valid = /^\d{1,2}$/.test(text) && Number(text) <= 24;
+      // A zero followed by another digit is more likely two merged attacks.
+      const valid = /^(?:0|[1-9]\d?)$/.test(text) && Number(text) <= 24;
       notes.push({
         id: crypto.randomUUID(),
         x: box.x0 / width,
@@ -165,7 +169,7 @@ export async function recognizeTab(
         h: bh / height,
         stringIndex: box.stringIndex,
         fret: valid ? Number(text) : null,
-        ...(/^[xX]$/.test(text) ? { marker: "cross" as const } : {}),
+        ...(/^[xX×]$/.test(text) ? { marker: "cross" as const } : {}),
         tick: null,
         confidence: Math.round(confidence || 0),
         reviewed: valid && confidence >= 80,
@@ -175,7 +179,7 @@ export async function recognizeTab(
         0.2 + (0.65 * (i + 1)) / glyphs.length,
       );
     }
-    const bars: RecognizedBar[] = boundaries.slice(0, -1).map((x, i) => ({
+    const bars: RecognizedBar[] = boundaries.slice(0, -1).map((x, i) => inferTabTiming({
       id: crypto.randomUUID(),
       x: x / width,
       w: (boundaries[i + 1] - x) / width,
@@ -187,37 +191,16 @@ export async function recognizeTab(
       ),
       rhythmConfirmed: false,
       notesConfirmed: false,
-    }));
+    }, meter));
     for (const bar of bars) {
-      const centers: number[] = [];
-      for (const n of [...bar.notes].sort(
-        (a, b) => a.x + a.w / 2 - b.x - b.w / 2,
-      )) {
-        const center = n.x + n.w / 2;
-        if (!centers.length || center - centers.at(-1)! > (gap * 0.7) / width)
-          centers.push(center);
-      }
-      for (const n of bar.notes) {
-        const center = n.x + n.w / 2;
-        let nearest = 0;
-        for (let i = 1; i < centers.length; i++)
-          if (
-            Math.abs(centers[i] - center) < Math.abs(centers[nearest] - center)
-          )
-            nearest = i;
-        n.tick =
-          centers.length <= recognitionBeatCount(meter)
-            ? Math.floor(
-                (nearest * recognitionBeatCount(meter)) / centers.length,
-              )
-            : null;
-      }
       bar.notes.sort(
         (a, b) =>
           (a.tick ?? 99) - (b.tick ?? 99) || b.stringIndex - a.stringIndex,
       );
     }
+    cancelled(signal);
     onProgress("正在核对小节上方的和弦标记…", 0.9);
+    cancelled(signal);
     const top = Math.max(0, Math.floor(lines[0] - gap * 2.7)),
       bottom = Math.max(0, Math.floor(lines[0] - gap * 0.35));
     if (bottom - top >= 8) {
@@ -240,7 +223,7 @@ export async function recognizeTab(
       );
       await Promise.race([
         worker.setParameters({
-          tessedit_char_whitelist: "ABCDEFGabcdefgMm0123456789#b+/()suj",
+          tessedit_char_whitelist: "ABCDEFGabcdefgMm0123456789#b+/()sujin",
           tessedit_pageseg_mode: PSM.SPARSE_TEXT,
         }),
         aborted,
@@ -256,20 +239,49 @@ export async function recognizeTab(
       const words = (result.data.blocks ?? []).flatMap((b) =>
         b.paragraphs.flatMap((p) => p.lines.flatMap((l) => l.words)),
       );
-      for (const bar of bars)
-        Object.assign(
-          bar,
-          chordLabelsForBar(
-            bar,
-            words.map((word) => ({
-              text: word.text,
-              x: (word.bbox.x0 + word.bbox.x1) / 2 / width,
-            })),
-          ),
-        );
+      const labels = words.map(word => ({
+        text: word.text, x: (word.bbox.x0 + word.bbox.x1) / 2 / width,
+      }));
+      const missing = headerWords(geometry).filter(box => {
+        const start = box.x / width, end = (box.x + box.w) / width;
+        const bar = bars.find(b => start >= b.x && end <= b.x + b.w);
+        return bar && !labels.some(word => word.x >= start && word.x <= end &&
+          chordLabelsForBar(bar, [word]).chordName);
+      });
+      if (missing.length) {
+        let mode: typeof PSM.SINGLE_CHAR | typeof PSM.SINGLE_WORD | undefined;
+        // Bound retries on noisy pages. Never infer chords from a previous bar.
+        for (const box of missing.slice(0, bars.length * 2)) {
+          cancelled(signal);
+          const tile = document.createElement("canvas");
+          const w = Math.round(42 * box.w / box.h);
+          tile.width = w + 32;
+          tile.height = 72;
+          const ctx = tile.getContext("2d")!;
+          ctx.fillStyle = "white";
+          ctx.fillRect(0, 0, tile.width, tile.height);
+          ctx.drawImage(canvas, box.x, box.y, box.w, box.h, 16, 15, w, 42);
+          const nextMode = box.w <= 1.15 * box.h ? PSM.SINGLE_CHAR : PSM.SINGLE_WORD;
+          if (mode !== nextMode) {
+            await Promise.race([worker.setParameters({ tessedit_pageseg_mode: nextMode }), aborted, failed]);
+            mode = nextMode;
+          }
+          const attempt = await Promise.race([
+            worker.recognize(tile, {}, { text: true }), aborted, failed,
+          ]);
+          let text = attempt.data.text.trim();
+          // OCR can split an isolated capital into two copies ("Cc").
+          // Preserve Bb, a valid flat chord rather than a repeated glyph.
+          if (mode === PSM.SINGLE_CHAR && /^([A-G])\1$/i.test(text) && !/^bb$/i.test(text))
+            text = text[0].toUpperCase();
+          if (attempt.data.confidence >= 55 && /^[A-G]/.test(text))
+            labels.push({ text, x: (box.x + box.w / 2) / width });
+        }
+      }
+      for (const bar of bars) Object.assign(bar, chordLabelsForBar(bar, labels));
     }
     const warnings = [
-      "拍点按音符列均匀排布，仅作为节奏草稿；请对照原谱确认，不能据此判断复杂时值。",
+      "拍点根据音符列间距估算。请对照原谱核对空拍和起音，连音、三连音等复杂时值需在写谱时调整。",
     ];
     if (bars.some((b) => b.chordChanges?.length))
       warnings.push(
@@ -279,15 +291,15 @@ export async function recognizeTab(
       warnings.push(
         "× 按当前和弦拨对应弦；请在校正中选定原谱使用的和弦按法，数字则按标出的品位弹奏。",
       );
-    if (notes.some((n) => !n.reviewed))
-      warnings.push("有数字把握不足，已用橙色标出，请逐一核对。");
+    if (notes.some((n) => !n.reviewed && !n.marker))
+      warnings.push("部分品位数字不确定，请逐一核对。");
     if (bars.some((b) => !b.notes.length))
       warnings.push(
         "部分小节没有读到数字，请确认是否为空拍，或补入遗漏的音符。",
       );
-    if (notes.some((n) => n.tick === null))
+    if (bars.some(b => b.notes.some(n => n.tick === null)))
       warnings.push(
-        "有小节超过当前拍号的八分拍点数量，请人工调整，加入编排后可用细分网格调整十六分音符和三连音。",
+        "有音符过密或位置不明，拍点已留空。请核对后手动安排或移除误识别。",
       );
     onProgress("片段已读出，接下来请对照校正。", 1);
     return { bars, warnings };

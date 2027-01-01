@@ -56,6 +56,8 @@ import RecognitionReview, {
   type RecognitionProgress,
 } from "./recognition-review";
 import { recognizeTab } from "@/lib/tab-recognizer";
+import PageRecognition from "./page-recognition";
+import { mergeRecognitions } from "@/lib/recognition-batch";
 import type { RecognitionDraft, RecognitionRect } from "@/lib/recognition";
 import { EMPTY_ARRANGEMENT, type Arrangement } from "@/lib/arrangement";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -175,6 +177,8 @@ export default function Reader({
     null,
   );
   const [recognitionOpen, setRecognitionOpen] = useState(false);
+  const [scanPage, setScanPage] = useState(false);
+  const [addCrop, setAddCrop] = useState(false);
   const [recognitionProgress, setRecognitionProgress] =
     useState<RecognitionProgress>();
   const [recognitionError, setRecognitionError] = useState<string>();
@@ -192,7 +196,15 @@ export default function Reader({
       setRecognitionOpen(true);
     } else beginCrop();
   }
-  function beginCrop() {
+  function scanCurrentPage() {
+    metronome.stop();
+    setMarking(false);
+    setCropMode(false);
+    setCropSelection(null);
+    setScanPage(true);
+  }
+  function beginCrop(append = false) {
+    setAddCrop(append);
     recognitionJob.current?.abort();
     recognitionJob.current = null;
     setRecognitionProgress(undefined);
@@ -219,7 +231,7 @@ export default function Reader({
     recognitionJob.current?.abort();
     const job = new AbortController();
     recognitionJob.current = job;
-    const meter = (arrangementDraft ?? score.arrangement ?? EMPTY_ARRANGEMENT)
+    const meter = (recognitionDraft ?? arrangementDraft ?? score.arrangement ?? EMPTY_ARRANGEMENT)
       .meter;
     const sourcePage = page,
       pageNumber = index + 1;
@@ -239,7 +251,7 @@ export default function Reader({
         },
       );
       if (job.signal.aborted) return;
-      onRecognitionDraft({
+      const next = {
         id: crypto.randomUUID(),
         pageId: sourcePage.id,
         pageNumber,
@@ -250,7 +262,8 @@ export default function Reader({
         height: canvas.height,
         meter,
         ...result,
-      });
+      };
+      onRecognitionDraft(addCrop ? mergeRecognitions([next], recognitionDraft) : next, recognitionDraft?.id);
     } catch (error) {
       if (!job.signal.aborted)
         setRecognitionError(
@@ -331,7 +344,7 @@ export default function Reader({
     const key = (e: KeyboardEvent) => {
       if (
         e.defaultPrevented ||
-        (e.target as HTMLElement).closest("[role=tablist]")
+        (e.target as HTMLElement).closest("[role=tablist],dialog")
       )
         return;
       if (
@@ -643,6 +656,10 @@ export default function Reader({
                 active={visible && mode === "score" && !performing}
               />
               <div className="reader-tool-actions">
+                <button type="button" className="button secondary-button scan-page-open"
+                  disabled={!ready} onClick={scanCurrentPage}>
+                  <ScanLine size={15} />整页识别
+                </button>
                 <button
                   className={"button direct-recognition " + (cropMode ? "primary" : "secondary-button")}
                   aria-pressed={cropMode}
@@ -711,6 +728,9 @@ export default function Reader({
                       顺时针旋转页面
                     </DropdownMenuItem>
                     <DropdownMenuSeparator />
+                    <DropdownMenuItem disabled={!ready} onSelect={scanCurrentPage}>
+                      <ScanLine size={16} />整页识别
+                    </DropdownMenuItem>
                     <DropdownMenuItem
                       disabled={!ready}
                       onSelect={() =>
@@ -767,7 +787,7 @@ export default function Reader({
               <div className="recognition-crop-hint">
                 <ScanLine size={17} />
                 <p>
-                  <strong>框选一行六线谱</strong>
+                  <strong>{addCrop && recognitionDraft ? "框选一行追加到识别草稿" : "框选一行六线谱"}</strong>
                   <span>
                     包含六条弦线、左右小节线和上下留白，建议 1–4
                     小节。拍点需识别后核对。
@@ -907,7 +927,7 @@ export default function Reader({
             onRecognize={openRecognition}
             draft={arrangementDraft}
             active={visible && mode === "read"}
-            stopPlayback={metronome.running}
+            stopPlayback={metronome.running || recognitionOpen}
             onEdit={() => setMode("arrange")}
             onPlay={() => {
               metronome.stop();
@@ -919,7 +939,7 @@ export default function Reader({
             ref={editorRef}
             onRecognize={openRecognition}
             onRead={() => setMode("read")}
-            stopPlayback={metronome.running}
+            stopPlayback={metronome.running || recognitionOpen}
             score={score}
             draft={arrangementDraft}
             onDraft={onArrangementDraft}
@@ -976,14 +996,37 @@ export default function Reader({
           }}
         />
       )}
+      {scanPage && visible && mode === "score" && <PageRecognition
+        key={page.id + ":" + page.rotation}
+        canvasRef={canvasRef} pageId={page.id} pageNumber={index + 1} rotation={page.rotation}
+        meter={(recognitionDraft ?? arrangementDraft ?? score.arrangement ?? EMPTY_ARRANGEMENT).meter}
+        previous={recognitionDraft}
+        onCrop={() => { setScanPage(false); beginCrop(true); }}
+        onClose={() => setScanPage(false)}
+        onDone={next => {
+          onRecognitionDraft(next, recognitionDraft?.id);
+          setScanPage(false);
+          setRecognitionError(undefined);
+          setRecognitionOpen(true);
+        }}
+      />}
       <RecognitionReview
+        bpm={(arrangementDraft ?? score.arrangement ?? EMPTY_ARRANGEMENT).bpm}
+        capo={score.capo}
+        onArrange={(progression, meter) => {
+          closeRecognition(false);
+          setMode("arrange");
+          editorRef.current?.openAccompaniment(progression, meter);
+        }}
         open={recognitionOpen}
         onOpenChange={closeRecognition}
         draft={recognitionDraft}
         onChange={onRecognitionDraft}
         onAppend={appendRecognition}
-        onReselect={beginCrop}
+        onReselect={() => beginCrop(!!recognitionError && addCrop)}
+        onAddCrop={() => beginCrop(true)}
         onDiscard={() => {
+          if (!window.confirm("确定丢弃整份识别草稿？现有编排会保留。")) return;
           if (recognitionDraft)
             onRecognitionDraft(undefined, recognitionDraft.id);
           closeRecognition(false);

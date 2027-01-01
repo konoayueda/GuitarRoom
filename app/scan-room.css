@@ -1,0 +1,90 @@
+/* Sheet scanning and side-by-side transcription review. */
+.practice-room .reader-tools .scan-page-open { order: 1; color: #315642; border-color: #acbba8; background: #eef3eb; }
+.gp-score-paper > .generate-section { margin: 18px 0 0 10px; }
+.page-scan[data-slot="dialog-content"] {
+  width: min(780px, calc(100vw - 26px)); max-width: 780px;
+  max-height: min(90dvh, 930px); display: flex; flex-direction: column;
+  padding: 24px; gap: 13px; overflow: auto; background: var(--card);
+}
+.page-scan [data-slot="dialog-header"] { padding-right: 22px; text-align: left; }
+.page-scan [data-slot="dialog-title"], .scan-count, .page-scan footer, .scan-toolbar,
+.scan-toolbar label, .scan-next, .scan-list label strong {
+  display: flex; align-items: center; gap: 8px;
+}
+.page-scan [data-slot="dialog-title"] { font-size: 20px; color: #354838; }
+.page-scan [data-slot="dialog-title"] svg { color: var(--primary); }
+.scan-count { font-size: 13px; }
+.scan-count span, .scan-status { color: #6d6d60; }
+.scan-count button, .scan-next { margin-left: auto; color: var(--primary); padding: 6px; font-weight: 600; }
+.scan-list { overflow: auto; min-height: 120px; padding: 1px 4px 1px 1px; overscroll-behavior: contain; }
+.scan-list label {
+  display: grid; grid-template-columns: auto auto 1fr; align-items: center; gap: 7px 10px;
+  cursor: pointer; padding: 11px 15px; font-size: 13px;
+  border: 1px solid var(--border); background: #f5f3ef; border-radius: 12px;
+}
+.scan-list label + label { margin-top: 9px; }
+.scan-list label.picked { border-color: #9cac96; background: #eff3eb; }
+.scan-index { font-weight: 600; }
+.scan-list input { width: 17px; height: 17px; accent-color: #375841; }
+.scan-list img { grid-column: 1/-1; width: 100%; max-height: clamp(70px, calc(22dvh - 117px), 120px); object-fit: contain; background: white; border-radius: 4px; }
+.scan-list label:not(.picked) img { opacity: .52; }
+.scan-list label strong, .scan-list .scan-status { justify-self: end; font-size: 12px; }
+.scan-list label strong { color: #325739; }
+.scan-list small { grid-column: 1/-1; font-size: 12px; color: #984229; }
+.scan-progress { display: grid; gap: 6px; color: #354838; font-size: 13px; }
+.scan-progress progress { width: 100%; height: 7px; accent-color: #375841; }
+.scan-explain, .scan-warning { color: #67665a; font-size: 13px; line-height: 1.6; }
+.scan-warning { color: #934522; }
+.page-scan footer { justify-content: space-between; border-top: 1px solid var(--border); padding-top: 14px; flex-wrap: wrap; }
+.recognition-dialog[data-slot="dialog-content"] { gap: 12px; padding: 22px; overscroll-behavior: contain; }
+.recognition-dialog .recognition-controls { align-items: flex-start; flex: none; }
+.recognition-dialog .recognition-body { flex: none; }
+.recognition-bars { max-height: 88px; overflow-y: auto; padding: 2px; }
+.recognition-bars button:has(svg) span { display: none; }
+.scan-toolbar { flex-wrap: wrap; margin-bottom: 10px; font-size: 13px; }
+.scan-toolbar label { gap: 6px; color: #565a4b; }
+.scan-toolbar select, .scan-segment { border-radius: 8px; border: 1px solid var(--border); background: #fffefa; }
+.scan-toolbar select { padding: 6px; height: 35px; }
+.scan-segment { display: flex; padding: 2px; gap: 2px; }
+.scan-segment button { padding: 5px 10px; color: #56564d; border-radius: 6px; }
+.scan-segment [aria-pressed="true"] { background: #304a39; color: white; }
+.scan-toolbar .button { min-height: 35px; padding: 6px 12px; font-size: 13px; }
+.scan-toolbar .scan-next { gap: 4px; }
+.scan-playhead { fill: #cf9545; opacity: .27; pointer-events: none; }
+.recognition-rhythm-hint strong { color: #944323; font-weight: 600; }
+.recognition-dialog .recognition-footer { flex-wrap: wrap; gap: 7px; padding-top: 12px; }
+.recognition-dialog .recognition-footer .button { font-size: 13px; padding: 8px 11px; }
+.recognition-dialog .recognition-footer > span { min-width: 130px; }
+.recognition-dialog .recognition-footer .primary { margin-left: auto; }
+@media (max-width: 740px) {
+  .page-scan[data-slot="dialog-content"], .recognition-dialog[data-slot="dialog-content"] {
+    width: calc(100vw - 14px); max-height: calc(100dvh - 18px); padding: 16px 12px; gap: 10px;
+  }
+  .page-scan [data-slot="dialog-title"] { font-size: 17px; }
+  .scan-list label { padding: 10px 8px; gap: 6px; }
+  .page-scan footer { gap: 5px; }
+  .page-scan footer .button, .recognition-dialog .recognition-footer .button { font-size: 12px; padding: 8px; }
+  .scan-toolbar { gap: 6px; font-size: 12px; }
+  .scan-segment button { padding-inline: 7px; }
+  .scan-toolbar .scan-audition { font-size: 12px; }
+  .recognition-dialog .recognition-footer > span { flex-basis: 100%; order: -1; }
+  .recognition-dialog .recognition-source > svg, .recognition-dialog .recognition-notation > svg { height: 135px; }
+  .recognition-dialog .recognition-controls { gap: 5px; }
+  .recognition-dialog .recognition-bars { max-height: 102px; }
+  .recognition-dialog .recognition-bars button { min-height: 30px; }
+  .recognition-dialog .recognition-compare header { flex-wrap: wrap; gap: 3px; }
+  .recognition-dialog .recognition-confirm { align-items: start; }
+}
+@media (max-width: 490px) {
+  .recognition-dialog .recognition-bars { flex: 1; max-height: 100px; }
+  .recognition-dialog .recognition-bars button { min-width: 39px; justify-content: center; font-size: 0; gap: 0; padding-inline: 5px; }
+  .recognition-dialog .recognition-bars button > span { font-size: 13px; }
+  .recognition-dialog .recognition-bars button:has(svg) span { display: inline-flex; }
+  .recognition-dialog .recognition-bars button:has(svg) { color: #33583f; background: #e7eedf; }
+  .recognition-dialog .recognition-bars button[aria-pressed="true"] { border-color: #b34e2e; }
+  .recognition-dialog .recognition-bars button > svg { width: 11px; height: 13px; }
+  .practice-room .reader-tool-actions { flex-wrap: wrap; }
+  .practice-room .reader-tool-actions .button > svg { display: none; }
+  .recognition-dialog .recognition-note-editor label { min-width: 0; }
+  .recognition-dialog .recognition-harmony-change { gap: 6px; flex-wrap: wrap; }
+}

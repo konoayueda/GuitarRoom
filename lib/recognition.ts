@@ -13,6 +13,7 @@ export type RecognizedNote = RecognitionRect & {
   fret: number | null;
   tick: number | null;
   marker?: "cross";
+  manual?: boolean;
   confidence: number;
   reviewed: boolean;
 };
@@ -24,6 +25,9 @@ export type RecognizedChordChange = {
 };
 export type RecognizedBar = {
   id: string;
+  grid?: 8 | 16;
+  timing?: "spacing" | "even";
+  source?: RecognitionSource;
   x: number;
   w: number;
   chordName: string;
@@ -33,15 +37,18 @@ export type RecognizedBar = {
   rhythmConfirmed: boolean;
   notesConfirmed: boolean;
 };
-export type RecognitionDraft = {
-  id: string;
+export type RecognitionSource = {
   pageId: string;
   pageNumber: number;
+  line?: number;
   rotation: number;
   rect: RecognitionRect;
   image: string;
   width: number;
   height: number;
+};
+export type RecognitionDraft = RecognitionSource & {
+  id: string;
   meter: Arrangement["meter"];
   bars: RecognizedBar[];
   warnings: string[];
@@ -109,12 +116,18 @@ export function recognizedFret(bar: RecognizedBar, note: RecognizedNote) {
     ? fret
     : null;
 }
+function validChord(value: Pick<RecognizedBar, "chord" | "chordName">) {
+  const chord = recognizedChord(value);
+  return !!chord?.name.trim() && chord.frets.some(fret => fret >= 0 && fret <= 24);
+}
 export function recognitionIssues(draft: RecognitionDraft) {
   const problems: string[] = [];
   if (!draft.bars.length) problems.push("没有可加入的小节，请重新框选。");
-  if (draft.bars.length > 8)
-    problems.push("一次最多加入 8 个小节，请重新框选较短片段。");
+  if (draft.bars.length > 32)
+    problems.push("每个段落最多加入 32 个小节，请分批识别。");
   draft.bars.forEach((bar, i) => {
+    if ((bar.chordName || bar.chord) && !validChord(bar))
+      problems.push(`第 ${i + 1} 小节请补充和弦名称及可弹的按法，或移除和弦标记`);
     if (bar.notes.length > 48)
       problems.push(`第 ${i + 1} 小节音符过多，请分成较短片段。`);
     if (!bar.notesConfirmed)
@@ -126,13 +139,13 @@ export function recognitionIssues(draft: RecognitionDraft) {
         change.tick === null ||
         !Number.isInteger(change.tick) ||
         change.tick <= 0 ||
-        change.tick >= recognitionBeatCount(draft.meter) ||
+        change.tick >= recognitionBeatCount(draft.meter, bar.grid) ||
         changeTicks.has(change.tick)
       )
         problems.push("第 " + (i + 1) + " 小节的换和弦拍点尚未确认或重复");
       else changeTicks.add(change.tick);
-      if (!recognizedChord(change))
-        problems.push("第 " + (i + 1) + " 小节请填写换和弦的按法");
+      if (!validChord(change))
+        problems.push("第 " + (i + 1) + " 小节请填写换和弦的名称及可弹的按法");
     }
     const occupied = new Set<string>();
     for (const note of bar.notes) {
@@ -152,7 +165,7 @@ export function recognitionIssues(draft: RecognitionDraft) {
         note.tick === null ||
         !Number.isInteger(note.tick) ||
         note.tick < 0 ||
-        note.tick >= recognitionBeatCount(draft.meter)
+        note.tick >= recognitionBeatCount(draft.meter, bar.grid)
       )
         problems.push(`第 ${i + 1} 小节还有待确定的拍点`);
       const key = note.tick + ":" + note.stringIndex;
@@ -178,13 +191,14 @@ export function appendRecognizedSection(
     throw new Error(
       `当前编排使用 ${current.meter}，请把识别草稿拍号调整为一致后再加入。`,
     );
+  const pages = new Set(draft.bars.map(bar => bar.source?.pageNumber ?? draft.pageNumber));
   const section: ArrangementSection = {
     id: crypto.randomUUID(),
-    label: `识别片段 · 第 ${draft.pageNumber} 页`,
+    label: pages.size === 1 ? `识别片段 · 第 ${draft.pageNumber} 页` : `识别片段 · ${pages.size} 页`,
     repeat: 1,
     bars: draft.bars.map((bar) => ({
       id: crypto.randomUUID(),
-      pageId: draft.pageId,
+      pageId: bar.source?.pageId ?? draft.pageId,
       events: [
         { tick: 0, chord: recognizedChord(bar) },
         ...(bar.chordChanges ?? []).map((c) => ({
@@ -194,19 +208,20 @@ export function appendRecognizedSection(
       ]
         .sort((a, b) => a.tick - b.tick)
         .map((change, i, changes) => {
-          const end = changes[i + 1]?.tick ?? recognitionBeatCount(draft.meter);
+          const unit = recognitionUnit(bar.grid);
+          const end = changes[i + 1]?.tick ?? recognitionBeatCount(draft.meter, bar.grid);
           return {
             id: crypto.randomUUID(),
             chord: change.chord,
             stroke: "pluck" as const,
-            durationTicks: (end - change.tick) * 12,
+            durationTicks: (end - change.tick) * unit,
             notes: bar.notes
               .filter((n) => n.tick! >= change.tick && n.tick! < end)
               .map((n) => ({
-                offsetTick: (n.tick! - change.tick) * 12,
+                offsetTick: (n.tick! - change.tick) * unit,
                 stringIndex: n.stringIndex,
                 fret: recognizedFret(bar, n)!,
-                durationTicks: 12,
+                durationTicks: unit,
                 ...(n.marker === "cross" ? { marker: "cross" as const } : {}),
               })),
           };
@@ -454,5 +469,6 @@ export function analyseTabGeometry(image: ImageData): TabGeometry {
   return { width: w, height: h, gray, ink, lines, gap, boundaries, glyphs };
 }
 
-export const recognitionBeatCount = (meter: Arrangement["meter"]) =>
-  barTicks(meter) / 12;
+export const recognitionUnit = (grid: 8 | 16 = 8) => grid === 16 ? 6 : 12;
+export const recognitionBeatCount = (meter: Arrangement["meter"], grid?: 8 | 16) =>
+  barTicks(meter) / recognitionUnit(grid);
