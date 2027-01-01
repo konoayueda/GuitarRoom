@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Play, Square, Clock3, Minus, Plus } from "lucide-react";
 import { Slider } from "@/components/ui/slider";
 import { audioContext } from "@/lib/audio";
@@ -166,7 +166,9 @@ export function MetronomeControls({
   );
 }
 
-export default function Metronome({ compact = false }: { compact?: boolean }) {
+export default function Metronome({ compact = false, paused = false }: { compact?: boolean; paused?: boolean }) {
   const metronome = useMetronome();
+  const stop = useEffectEvent(metronome.stop);
+  useEffect(() => { if (paused) stop(); }, [paused]);
   return <MetronomeControls compact={compact} metronome={metronome} />;
 }

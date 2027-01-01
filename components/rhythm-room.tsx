@@ -15,6 +15,7 @@ import { scoreShapes } from "./chord-transition";
 import { Evaluation, Journal } from "./training-room";
 import RhythmGrid from "./rhythm-grid";
 import { RhythmEditor } from "./rhythm-editor";
+import ListeningRoom from "./listening-room";
 
 type Props = {
   scoreId: string;
@@ -128,6 +129,7 @@ export default function RhythmRoom({
   const player = useArrangementPlayer(temp, capo, true, undefined, true, stopPlayback, "guitar", countIn, plan);
   const { stop, playing, counting, training } = player;
   const [starting, setStarting] = useState(false);
+  const [assessing, setAssessing] = useState(false);
   const busy = starting || playing;
   const active = busy ? Math.min(pattern.steps.length - 1,
     Math.floor((player.position?.tickInBar ?? 0) / pattern.stepTicks)) : lib.index;
@@ -187,7 +189,7 @@ export default function RhythmRoom({
     if (busy) stop();
     if (lib.canDiscard()) close();
   }
-  return <dialog ref={ref} className="training-room rhythm-room" aria-labelledby="rhythm-title" data-playing={busy}
+  return <><dialog ref={ref} className="training-room rhythm-room" aria-labelledby="rhythm-title" data-playing={busy}
     onCancel={e => {
       e.preventDefault();
       if (busy) stop();
@@ -242,11 +244,18 @@ export default function RhythmRoom({
               progressive ? "每 " + tempo.everyLoops + " 遍加 " + tempo.stepBpm + "，目标 " + tempo.targetBpm + " BPM" :
               pattern.meter === "6/8" ? "♩ 计速 · 第 1、4 拍加重" : "固定速度循环"}</span>
           </div>}
+        {!busy && <button type="button" className="rg-assess" aria-label="节奏型演奏评分"
+          disabled={!!problem} onClick={() => { onPlay(); setAssessing(true); }}>评分</button>}
         <button type="button" disabled={!!problem && !busy} onClick={busy ? stop : start}>
           {busy ? <Square size={15}/> : <Play size={15}/>}
           {busy ? counting ? "取消预备拍" : "停止节奏练习" : "开始节奏练习"}
         </button>
       </footer>
     </>}
-  </dialog>;
+  </dialog>
+    {assessing && <ListeningRoom close={() => setAssessing(false)} piece={{
+      scoreId, plan, music: temp, capo, muted, countIn, bpm: startBpm,
+      label: pattern.name.trim() + " · " + chord.name,
+    }}/>}
+  </>;
 }

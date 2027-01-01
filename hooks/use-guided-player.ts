@@ -196,6 +196,7 @@ export function useGuidedPlayer({
   return {
     player, start, stopHere, leaveDrill, inspect, show, drill, trainingPairs, train, previewPair,
     right: { order, bar, barCount: plan.bars.length, tick, browseBar, outside },
+    assessment: { plan: drill?.plan ?? source, bpm: drill?.tempo?.startBpm ?? sounding.bpm },
     practicing: !!player.position && player.position.event.bar ===
       source.bars[player.position.event.bar.occurrenceIndex],
     bpm: player.training?.bpm ?? drill?.tempo?.startBpm ?? sounding.bpm, current, expanded,

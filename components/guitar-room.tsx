@@ -4,6 +4,7 @@ import {
   Download,
   FolderHeart,
   LayoutGrid,
+  AudioLines,
   List,
   Plus,
   RefreshCw,
@@ -40,10 +41,13 @@ import type { Arrangement } from "@/lib/arrangement";
 import ChordLab from "./chord-lab";
 import { clearPractice } from "@/lib/practice-position";
 import { clearJournal } from "@/lib/training-journal";
+import { clearPerformances } from "@/lib/performance-history";
+import ListeningRoom from "./listening-room";
 import type { PracticeSegment, SaveSegments } from "@/lib/practice-segments";
 import { LibraryNav, LibraryFeature, LibraryEntry } from "./score-library";
 import BackupExportDialog from "./backup-export-dialog";
 export default function GuitarRoom() {
+  const [tuning, setTuning] = useState(false);
   const [scores, setScores] = useState<Score[]>(DEMOS),
     [view, setView] = useState("library"),
     [active, setActive] = useState<string | null>(null),
@@ -244,6 +248,7 @@ export default function GuitarRoom() {
         notes.remove(current);
         clearPractice(id);
         clearJournal(id);
+        clearPerformances(id);
         ref.current = ref.current.filter((s) => s.id !== id);
         setScores(ref.current);
         persisted.current.delete(id);
@@ -581,6 +586,9 @@ export default function GuitarRoom() {
                 </span>
               </div>
               <div className="library-backups">
+                <button type="button" onClick={() => setTuning(true)} aria-haspopup="dialog">
+                  <AudioLines size={16} />调音器
+                </button>
                 <button disabled={backupBusy} onClick={() => backup()}
                   title="导出整个曲谱库，包括未收藏的曲谱">
                   <Download size={16} />
@@ -600,8 +608,9 @@ export default function GuitarRoom() {
                 导入曲谱
               </button>
             </header>
+            {tuning && <ListeningRoom close={() => setTuning(false)}/>}
             {!favorites && (
-              <LibraryFeature scores={scores} loading={loading} onOpen={openScore} />
+              <LibraryFeature scores={scores} loading={loading} onOpen={openScore} tuning={tuning} />
             )}
             <div className="library-controls">
               <Tabs value={filter} onValueChange={setFilter}>

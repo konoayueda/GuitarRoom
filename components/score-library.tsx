@@ -111,10 +111,11 @@ function GuitarRosette() {
 }
 
 export function LibraryFeature({
-  scores, loading, onOpen,
+  scores, loading, onOpen, tuning,
 }: {
   scores: Score[];
   loading: boolean;
+  tuning: boolean;
   onOpen: (score: Score, resume: boolean) => void;
 }) {
   const { score, position } = useMemo(() => featuredScore(scores, loading), [scores, loading]);
@@ -153,7 +154,7 @@ export function LibraryFeature({
           </button>
         </div>
       )}
-      <Metronome />
+      <Metronome paused={tuning}/>
     </section>
   );
 }

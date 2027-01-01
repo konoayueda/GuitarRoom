@@ -89,7 +89,7 @@ function alternatePicks(order: PickingOrder) {
   return middle;
 }
 
-function beatName(offset: number, unit: number, meter: Arrangement["meter"]) {
+export function beatName(offset: number, unit: number, meter: Arrangement["meter"]) {
   const beat = String(Math.floor(offset / unit) + 1);
   const part = offset % unit;
   if (!part) return beat;

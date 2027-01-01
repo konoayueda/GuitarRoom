@@ -11,6 +11,7 @@ import {
   Check,
   Hand,
   Music2,
+  Mic,
   ChartNoAxesColumnIncreasing,
   Undo2,
 } from "lucide-react";
@@ -21,6 +22,7 @@ import { useGuidedPlayer } from "@/hooks/use-guided-player";
 import ChordCoach from "./chord-coach";
 import RightHandGuide from "./right-hand-guide";
 import RhythmRoom from "./rhythm-room";
+import ListeningRoom from "./listening-room";
 import type { RhythmPattern } from "@/lib/rhythm-pattern";
 import TrainingRoom, { TrainingStrip } from "./training-room";
 import { saveRecord, type TrainingRecord, type Rating } from "@/lib/training-journal";
@@ -111,6 +113,7 @@ export default function ArrangementReader({
   const area = useRef<HTMLDivElement>(null);
   const [trainingOpen, setTrainingOpen] = useState(false);
   const [rightHand, setRightHand] = useState(false);
+  const [listening, setListening] = useState<"tuner" | "score">();
   const [rhythm, setRhythm] = useState<{ pattern?: RhythmPattern }>();
   const [lastRun, setLastRun] = useState<TrainingRecord>();
   function recordRun(record: TrainingRecord) {
@@ -186,7 +189,7 @@ export default function ArrangementReader({
   }, [active, guide.practicing, score, draft, drill, example, range, rate, loop, part, countIn, span, preferredId]);
   const stop = player.stop;
   const escape = useEffectEvent(() => {
-    if (trainingOpen || rhythm) return;
+    if (trainingOpen || rhythm || listening) return;
     guide.stopHere();
     guide.panel.setExpanded(false);
   });
@@ -273,6 +276,11 @@ export default function ArrangementReader({
             onClick={() => { setScrolling(false); setTrainingOpen(true); }}>
             <ChartNoAxesColumnIncreasing size={16}/><span>智能</span>训练
           </button>}
+          {!invalid && <button type="button" className="listen-open" aria-label="演奏评分"
+            aria-haspopup="dialog" disabled={player.playing}
+            onClick={() => { setScrolling(false); onPlay(); setListening("score"); }}>
+            <Mic size={15}/><span>演奏</span>评分
+          </button>}
         </div>
         <div className="tool-group">
           <Choice
@@ -313,6 +321,13 @@ export default function ArrangementReader({
         preview={pair => { setTrainingOpen(false); setRightHand(false); guide.previewPair(pair); }}
         start={(pair, tempo) => { setTrainingOpen(false); setRightHand(false); guide.train(pair, tempo); }}
       />}
+      {listening && active && <ListeningRoom close={() => setListening(undefined)}
+        piece={listening === "score" ? {
+          scoreId: score.id, capo: score.capo, plan: guide.assessment.plan,
+          music: value, bpm: guide.assessment.bpm, countIn: current.countIn,
+          label: drill ? drill.info.from + " → " + drill.info.to + " · 换指专项" :
+            range ? "第 " + (start + 1) + (start === end ? "" : "–" + (end + 1)) + " 小节" : "整曲",
+        } : undefined}/>}
       {rhythm && active && <RhythmRoom scoreId={score.id} music={value} capo={score.capo}
         initialPattern={rhythm.pattern} initialChord={guide.panel.cue.current?.chord}
         initialCountIn={current.countIn} stopPlayback={stopPlayback} onPlay={onPlay}
@@ -361,6 +376,9 @@ export default function ArrangementReader({
               </button>
               <button className="button secondary-button" onClick={() => openRhythm()}>
                 <Music2 size={16}/>节奏型训练
+              </button>
+              <button className="button secondary-button" onClick={() => { onPlay(); setListening("tuner"); }}>
+                <Mic size={16}/>调音器
               </button>
             </div>
           </div>
