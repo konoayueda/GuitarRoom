@@ -1,4 +1,5 @@
 import { barTicks, type Arrangement, type PlaybackPlan } from "./arrangement";
+import { isLinkedTechnique, techniqueNames } from "./guitar-expression";
 import { landingOffset } from "./landing-priority";
 import { picksFor, type PickGroup, type PickingOrder } from "./picking-order";
 
@@ -8,7 +9,8 @@ export type RightHandCue = {
   label: string;
   detail: string;
   strings: string;
-  kind: "up" | "down" | "single" | "together";
+  kind: "up" | "down" | "single" | "together" | "mute" | "legato";
+  accent?: boolean;
 };
 export type RightHandSlot = {
   tick: number;
@@ -27,11 +29,50 @@ function singleTreble(group: PickGroup) {
   return group.stroke === "pluck" && group.notes.length === 1 && group.notes[0].string <= 3;
 }
 
+function pickedStrings(group: PickGroup): PickGroup {
+  const notes = group.notes.filter(n => !isLinkedTechnique(n.technique));
+  return { ...group, notes, stroke: notes.length < 2 ? "pluck" : group.stroke };
+}
+
 export function rightHandCue(
   group: PickGroup,
   mode: RightHandMode = "standard",
   alternateIndex = 0,
 ): RightHandCue {
+  const { accent } = group;
+  if (group.muted) return {
+    kind: "mute", label: "切音", symbol: "切", strings: "", accent,
+    detail: "右手止住全部余音，" + (accent ? "加重" : "轻轻") + "拍弦，不弹出音高。",
+  };
+  const picked = pickedStrings(group);
+  const linked = group.notes.filter(n => isLinkedTechnique(n.technique));
+  const names = linked.map(n => techniqueNames[n.technique!]);
+  const loud = group.notes.filter(n => n.accent);
+  const stress = !accent ? "" : loud.length === group.notes.length
+    ? "这一下加重。" : loud.map(n => n.string).join("、") + " 弦加重。";
+  const legato = linked.length ? "左手" + linked.map((n, i) =>
+    n.string + " 弦" + names[i] + "到" + (n.fret ? n.fret + " 品" : "空弦")).join("、") +
+    "，这些弦无需重拨。" : "";
+  if (!picked.notes.length) {
+    const label = new Set(names).size === 1 ? names[0] : "连奏";
+    return {
+      kind: "legato", label, symbol: label[0], strings: linked.map(n => n.string).join(" + "),
+      detail: legato + stress, accent,
+    };
+  }
+  const cue = fingerCue(picked, mode, alternateIndex);
+  const palm = picked.notes.filter(n => n.technique === "palm");
+  const harmonics = picked.notes.filter(n => n.technique === "harmonic");
+  const damp = palm.length ? "掌根靠近琴桥轻贴 " + palm.map(n => n.string).join("、") + " 弦闷音。" : "";
+  const touch = harmonics.length ? "轻触 " + harmonics.map(n =>
+    n.string + " 弦第 " + n.fret + " 品丝上方").join("、") + "，拨响后左手离弦。" : "";
+  return {
+    ...cue, accent, label: cue.label + (palm.length ? "闷音" : "") + (harmonics.length ? "泛音" : ""),
+    detail: touch + cue.detail + damp + legato + stress,
+  };
+}
+
+function fingerCue(group: PickGroup, mode: RightHandMode, alternateIndex: number): RightHandCue {
   const { stroke, notes } = group;
   const numbers = notes.map(n => n.string);
   if (stroke === "up" || stroke === "down") {
@@ -76,14 +117,20 @@ function alternatePicks(order: PickingOrder) {
   const middle = new WeakSet<PickGroup>();
   let end = -1, useMiddle = false;
   for (const group of order.groups) {
-    if (!singleTreble(group)) {
+    const picked = pickedStrings(group);
+    if (!picked.notes.length && !group.muted) {
+      // A left-hand articulation extends the run without consuming I or M.
+      if (end >= group.tick) end = Math.max(end, ...group.notes.map(n => n.endTick));
+      continue;
+    }
+    if (!singleTreble(picked)) {
       end = -1;
       continue;
     }
     if (end < group.tick) useMiddle = false;
     if (useMiddle) middle.add(group);
     useMiddle = !useMiddle;
-    end = Math.max(end, group.notes[0].endTick);
+    end = Math.max(end, picked.notes[0].endTick);
   }
   middleFingers.set(order, middle);
   return middle;
@@ -120,7 +167,7 @@ export function rightHandBar(
     add(boundary);
     boundary += event.durationTicks;
   }
-  const { groups, sustained } = picksFor(order, start, end);
+  const { groups, sustained } = picksFor(order, start, end, true);
   const middle = mode === "alternate" && alternatePicks(order);
   const attacks = new Map<number, PickGroup>();
   const active = new Map<number, number>();

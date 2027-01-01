@@ -47,9 +47,9 @@ function Timeline({ slots, active, select, playing }: {
         return <button key={slot.tick} type="button" disabled={playing}
           data-strong={slot.strong} data-kind={slot.cue?.kind ?? slot.kind}
           aria-pressed={start + i === active}
-          aria-label={slot.beat + " 拍 " + cue.label + (cue.strings ? " " + cue.strings + " 弦" : "")}
+          aria-label={slot.beat + " 拍 " + (slot.cue?.accent ? "重音 " : "") + cue.label + (cue.strings ? " " + cue.strings + " 弦" : "")}
           onClick={() => select(slot.tick)}>
-          <small>{slot.beat}</small><strong>{cue.symbol}</strong>
+          <small>{slot.beat}{slot.cue?.accent && <b aria-hidden="true"> &gt;</b>}</small><strong>{cue.symbol}</strong>
           <span>{slot.cue?.kind === "single" ? cue.strings + " 弦" : cue.label}</span>
         </button>;
       })}
@@ -85,7 +85,8 @@ export default function RightHandGuide({
   const next = slots[active + 1];
   const launch = <button type="button" className="coach-start" disabled={playing}
     aria-label="节奏型训练" onClick={() => open()}><ListMusic size={16}/>节奏型训练</button>;
-  const action = counting ? "预备拍" : cue.label + (cue.strings ? " · " + cue.strings + " 弦" : "");
+  const action = counting ? "预备拍" : (current.cue?.accent ? "重音 · " : "") +
+    cue.label + (cue.strings ? " · " + cue.strings + " 弦" : "");
   return <aside className="chord-coach right-guide" aria-label="右手节奏"
     data-expanded={expanded} data-live={playing && !counting} data-index={active}>
     <div className="coach-strip">

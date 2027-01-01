@@ -81,6 +81,47 @@ test("低音、同拨、扫弦、完整休止后，交替重新从 I 起步", ()
   ]);
 });
 
+test("击勾滑显示左手动作，不消耗 I/M 交替，切音后重新起拨并显示闷音", () => {
+  const a = music([{
+    ...makeEvent(C, 96),
+    notes: [
+      { offsetTick: 0, stringIndex: 5, fret: 0, durationTicks: 12 },
+      { offsetTick: 12, stringIndex: 5, fret: 3, durationTicks: 12, technique: "hammer" },
+      { offsetTick: 24, stringIndex: 5, fret: 2, durationTicks: 12, technique: "pull" },
+      { offsetTick: 36, stringIndex: 5, fret: 5, durationTicks: 12, technique: "slide" },
+      { offsetTick: 48, stringIndex: 5, fret: 0, durationTicks: 12, sustainTicks: 48 },
+      { offsetTick: 60, stringIndex: 2, fret: 0, durationTicks: 12, technique: "mute", accent: true },
+      { offsetTick: 72, stringIndex: 4, fret: 0, durationTicks: 12, technique: "palm" },
+    ],
+  }]);
+  const rows = slots(a)(0, true);
+  const cues = rows.flatMap(s => s.cue ?? []);
+  assert.deepEqual(cues.map(c => c.symbol), ["I", "击", "勾", "滑", "M", "切", "I"]);
+  assert.ok(cues.slice(1, 4).every(c => c.kind === "legato" && /无需重拨/.test(c.detail)));
+  assert.equal(cues[5].strings, "");
+  assert.equal(cues[5].accent, true);
+  assert.match(cues[6].detail, /掌根.*2 弦闷音/);
+  assert.ok(rows.filter(s => s.tick >= 60).every(s => !s.ringing.length));
+});
+
+test("扫弦与连奏同拍时，先区分左手和右手动作，再按实际拨弦弦序提示", () => {
+  const first = picked(24, 5);
+  const next = { ...picked(72, 5, 4, 2), stroke: "up" as const };
+  next.notes![0] = { ...next.notes![0], fret: 2, technique: "hammer" };
+  const read = slots(music([first, next]))();
+  assert.equal(read[1].cue?.symbol, "↑");
+  assert.equal(read[1].cue?.strings, "2 → 4");
+  assert.match(read[1].cue!.detail, /5 弦击弦.*无需重拨/);
+});
+
+test("泛音仍提示右手拨弦，保留谱上轻触点而非发声音高的品位", () => {
+  const event = picked(96, 3);
+  event.notes![0] = { ...event.notes![0], fret: 7, technique: "harmonic" };
+  const cue = slots(music([event]))()[0].cue!;
+  assert.equal(cue.symbol, "I");
+  assert.match(cue.detail, /轻触 3 弦第 7 品丝上方/);
+});
+
 test("实际分解音、拍内三连和十六分不取整，音频门限不制造小数拍点", () => {
   const a = music([makeEvent(C, 96)]);
   a.pattern = "arpeggio";

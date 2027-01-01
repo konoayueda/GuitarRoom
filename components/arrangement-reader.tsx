@@ -2,6 +2,8 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import {
   BookOpen,
+  Printer,
+  Type,
   ScanLine,
   Play,
   Square,
@@ -17,6 +19,8 @@ import {
 } from "lucide-react";
 import { Choice } from "./room-controls";
 import ArrangementPreview from "./arrangement-preview";
+import ScorePrint from "./score-print";
+import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import LyricFontSizeControl from "./lyric-font-size-control";
 import { useGuidedPlayer } from "@/hooks/use-guided-player";
 import ChordCoach from "./chord-coach";
@@ -68,6 +72,7 @@ export default function ArrangementReader({
   onPlay: () => void;
 }) {
   const pageId = score.pages[0].id;
+  const [printing, setPrinting] = useState(false);
   const demoId = score.demoId ?? score.pages[0]?.demo;
   const example = !draft && !score.arrangement && demoId !== undefined;
   const value = useMemo(() => draft ?? score.arrangement ??
@@ -189,7 +194,7 @@ export default function ArrangementReader({
   }, [active, guide.practicing, score, draft, drill, example, range, rate, loop, part, countIn, span, preferredId]);
   const stop = player.stop;
   const escape = useEffectEvent(() => {
-    if (trainingOpen || rhythm || listening) return;
+    if (trainingOpen || rhythm || listening || printing) return;
     guide.stopHere();
     guide.panel.setExpanded(false);
   });
@@ -226,8 +231,17 @@ export default function ArrangementReader({
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
   }, [active, scrolling, player.playing]);
+  const lyricSize = bars.some(({bar}) => bar.lyrics?.length) && (
+    <LyricFontSizeControl
+      value={readingLyricFontSize ?? value.lyricFontSize}
+      onChange={(size) => setLyricFontOverride({ scoreId: score.id, size })}
+      title="仅调整本次跟练的歌词显示。可在写谱时保存默认字号。"
+    />
+  );
   return (
     <div className="arrangement-reading-workspace" data-drill={!!drill}>
+      {printing && active && <ScorePrint arrangement={value} title={score.title}
+        capo={score.capo} onClose={() => setPrinting(false)} />}
       {count > 0 && <div className="arrangement-reading-toolbar">
         <div className="arrangement-reading-status">
           <BookOpen size={18} />
@@ -303,13 +317,20 @@ export default function ArrangementReader({
               label: v === "100" ? "适合宽度" : v + "%",
             }))}
           />
-          <LyricFontSizeControl
-            value={readingLyricFontSize ?? value.lyricFontSize}
-            onChange={(size) =>
-              setLyricFontOverride({ scoreId: score.id, size })
-            }
-            title="仅调整本次跟练的歌词显示。可在写谱时保存默认字号。"
-          />
+          {lyricSize}
+          {lyricSize && <Popover>
+            <PopoverTrigger asChild>
+              <button type="button" className="icon-button lyric-size-trigger" aria-label="调整歌词字号">
+                <Type size={17}/>
+              </button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="reading-size-popover">{lyricSize}</PopoverContent>
+          </Popover>}
+          {!invalid && <button type="button" className="icon-button print-score-trigger"
+            title="打印与导出 PDF、PNG" aria-label="打印与导出 PDF、PNG"
+            disabled={player.playing} onClick={() => { setScrolling(false); setPrinting(true); }}>
+            <Printer size={17} />
+          </button>}
         </div>
       </div>}
       {trainingOpen && active && !invalid && <TrainingRoom

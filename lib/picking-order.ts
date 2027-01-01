@@ -1,14 +1,24 @@
 import {
   buildPlaybackAttacks,
   type Arrangement,
+  type ArrangementAttack,
   type PlaybackPlan,
 } from "./arrangement";
+import { isLinkedTechnique } from "./guitar-expression";
 
-export type PickNote = { string: number; fret: number; endTick: number };
+export type PickNote = {
+  string: number;
+  fret: number;
+  endTick: number;
+  technique?: Exclude<ArrangementAttack["technique"], "mute">;
+  accent?: boolean;
+};
 export type PickGroup = {
   tick: number;
   stroke: "pluck" | "up" | "down";
   notes: PickNote[];
+  muted?: boolean;
+  accent?: boolean;
 };
 export type PickingOrder = {
   groups: PickGroup[];
@@ -24,22 +34,33 @@ export function buildPickingOrder(
 ): PickingOrder {
   const groups: PickGroup[] = [];
   const byString: PickingOrder["byString"] = Array.from({ length: 6 }, () => []);
-  let firstDelay = 0;
+  let firstDelay: number | undefined;
   for (const attack of buildPlaybackAttacks(plan, arrangement, capo)) {
-    const { startTick: tick, stringIndex, fret, gateTicks, delaySeconds } = attack;
-    const note = { string: 6 - stringIndex, fret, endTick: tick + gateTicks };
+    const { startTick: tick, stringIndex, fret, gateTicks, delaySeconds, technique, accent } = attack;
+    if (technique === "mute") {
+      // A percussion stroke has no fret, sustain or left-hand deadline.
+      groups.push({ tick, stroke: "pluck", notes: [], muted: true, accent });
+      continue;
+    }
+    const note: PickNote = {
+      string: 6 - stringIndex, fret, endTick: tick + gateTicks,
+      ...(technique ? { technique } : {}), ...(accent ? { accent } : {}),
+    };
     byString[stringIndex].push({ tick, note });
 
     let group = groups.at(-1);
     if (!group || group.tick !== tick) {
       group = { tick, stroke: "pluck", notes: [] };
       groups.push(group);
-      firstDelay = delaySeconds;
-    } else if (delaySeconds !== firstDelay) {
-      // Attacks arrive from string 6 to 1. A decreasing delay means an
-      // upstroke. The tiny strum offsets never become separate left-hand cues.
-      group.stroke = delaySeconds < firstDelay ? "up" : "down";
+      firstDelay = undefined;
     }
+    if (!isLinkedTechnique(technique)) {
+      // Only picked strings determine direction. Legato targets can start
+      // alongside a sweep but have no right-hand delay of their own.
+      firstDelay ??= delaySeconds;
+      if (delaySeconds !== firstDelay) group.stroke = delaySeconds < firstDelay ? "up" : "down";
+    }
+    if (accent) group.accent = true;
     if (group.stroke === "up") group.notes.unshift(note);
     else group.notes.push(note);
   }
@@ -70,6 +91,7 @@ export function picksFor(
   order: PickingOrder,
   startTick: number,
   endTick: number,
+  includePercussion = false,
 ): { groups: PickGroup[]; sustained: PickNote[] } {
   if (!(startTick < endTick)) return { groups: [], sustained: [] };
   const groups = order.groups.slice(
@@ -83,5 +105,5 @@ export function picksFor(
     const previous = entries[firstAtOrAfter(entries, startTick) - 1];
     if (previous && previous.note.endTick > startTick) sustained.push(previous.note);
   }
-  return { groups, sustained };
+  return { groups: includePercussion ? groups : groups.filter(group => !group.muted), sustained };
 }

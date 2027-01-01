@@ -6,6 +6,7 @@ import {
   type ArrangementBar,
   type ArrangementEvent,
 } from "./arrangement";
+import { isLinkedTechnique } from "./guitar-expression";
 
 type MeterChange =
   | { ok: true; arrangement: Arrangement }
@@ -52,6 +53,8 @@ export function changeArrangementMeter(
         // sustain. A note may outlast its chord event.
         for (const note of eventAttacks(event, source.pattern)) {
           const start = offset + note.offsetTick;
+          if (start === 0 && isLinkedTechnique(note.technique))
+            return conflict("的跨小节演奏技巧会被断开");
           if (start + Math.max(note.durationTicks, note.gateTicks) > size)
             return conflict(`的吉他音超出 ${meter} 的范围`);
           if (note.tieToNext && start + note.durationTicks === oldSize)

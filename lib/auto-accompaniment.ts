@@ -70,9 +70,20 @@ function arrangeBar(names: string[], pattern: RhythmPattern, bpm: number, shapes
     const cells = rendered.music.sections[0].bars[0].events;
     for (let i = start; i < end; i++) {
       const cell = cells[i];
+      const step = steps[i];
+      // Training schedules percussion and accents separately. Persist them
+      // on the score itself so playback and editing need no training state.
+      if (step.action === "mute") {
+        cell.notes = [{
+          offsetTick: 0, stringIndex: 2, fret: 0, durationTicks: stepTicks, technique: "mute",
+        }];
+      }
       // A fretted note may ring over skipped cells but stops at the next change.
-      for (const note of cell.notes ?? [])
-        note.sustainTicks = Math.min(note.sustainTicks!, (end - i) * stepTicks);
+      for (const note of cell.notes ?? []) {
+        if (step.accent) note.accent = true;
+        if (note.sustainTicks !== undefined)
+          note.sustainTicks = Math.min(note.sustainTicks, (end - i) * stepTicks);
+      }
       events.push({ ...cell, id: crypto.randomUUID() });
     }
     start = end;
@@ -90,8 +101,6 @@ export function appendAccompaniment(current: Arrangement, options: Options): Arr
   if (!bars.length || bars.length > 32) throw new Error("每段请填写 1 至 32 小节。");
   if (current.sections.length >= 16 || listBars(current).length + bars.length > 128)
     throw new Error("一份编排最多 16 个段落、128 个小节，请缩短或整理后再试。");
-  if (pattern.steps.some(step => step.action === "mute"))
-    throw new Error("写谱暂不支持切音。请换节奏型，或在节奏型训练中练习切音。");
   const section = {
     id: crypto.randomUUID(), label, repeat,
     bars: bars.map((names, i) => {

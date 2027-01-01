@@ -5,10 +5,11 @@ import {
   type ArrangementEvent, type PlaybackPlan,
 } from "../lib/arrangement";
 import { CHORDS } from "../lib/chords";
+import { appendAccompaniment } from "../lib/auto-accompaniment";
 import { buildDrillPlayback } from "../lib/drill-playback";
 import { buildPickingOrder, picksFor, type PickGroup } from "../lib/picking-order";
 import { extractRhythm } from "../lib/rhythm-extract";
-import { patternMusic } from "../lib/rhythm-pattern";
+import { patternMusic, rhythmPresets } from "../lib/rhythm-pattern";
 
 const [C, Am] = CHORDS;
 const music = (meter: Arrangement["meter"], ...bars: ArrangementEvent[][]): Arrangement => ({
@@ -81,6 +82,41 @@ test("保持和空拍依实际本小节延响区分，二者均不新增拨弦",
   assert.deepEqual(extract(a).pattern?.steps.map(step => step.action), [
     "skip", "pluck", "hold", "hold", "skip", "skip", "pluck", "hold",
   ]);
+});
+
+test("带切音、重音的编排可提取回节奏训练，切音后空拍不延响，训练不重复打击", () => {
+  const pattern = rhythmPresets("4/4")[3];
+  pattern.steps[3] = { action: "skip" };
+  const a = appendAccompaniment(EMPTY_ARRANGEMENT, {
+    bars: [["C"]], pattern, repeat: 2, label: "副歌",
+  });
+  const plan = buildPlayback(a);
+  const order = buildPickingOrder(plan, a, 0);
+  const result = extractRhythm(order, plan.bars[1], a.meter);
+  assert.deepEqual(result.pattern?.steps.map(s => [s.action, s.accent]),
+    pattern.steps.map(s => [s.action, s.accent]));
+  const converted = patternMusic(result.pattern!, C, 92);
+  assert.deepEqual(converted.errors, []);
+  assert.deepEqual(converted.muted, [24, 72]);
+  assert.deepEqual(converted.accents, [0, 24, 60, 72]);
+  const picks = buildPickingOrder(buildPlayback(converted.music), converted.music, 0);
+  assert.ok(picks.groups.every(g => !g.muted && !g.accent));
+  assert.deepEqual(picksFor(order, 24, 60), { groups: [], sustained: [] });
+});
+
+test("不把击勾滑或掌根闷音改写成普通拨弦，也不把局部重音扩大到整格", () => {
+  const e = melody(96, 0, 24);
+  const a = music("4/4", [e]);
+  for (const [technique, fret, reason] of [
+    ["hammer", 9, /击弦/], ["pull", 0, /勾弦/], ["slide", 5, /滑音/], ["palm", 7, /闷音/],
+  ] as const) {
+    e.notes![1] = { ...e.notes![1], technique, fret };
+    assert.match(extract(a).reason!, reason);
+  }
+  e.notes![1] = { offsetTick: 0, stringIndex: 4, fret: 2, accent: true };
+  assert.match(extract(a).reason!, /部分弦/);
+  e.notes![0].accent = true;
+  assert.equal(extract(a).pattern?.steps[0].accent, true);
 });
 
 test("跨小节延音开头不补拨，纯延音或空小节无法提取", () => {

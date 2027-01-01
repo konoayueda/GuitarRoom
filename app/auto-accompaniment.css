@@ -91,6 +91,8 @@
   font-size: 13px;
 }
 .ac-room .ac-cells strong { font-size: 17px; font-weight: 600; }
+.ac-room .ac-cells small b { margin-left: 3px; color: #ffcd85; }
+.ac-room .ac-cells [data-current=true] small b { color: #90482c; }
 .ac-room .ac-cells strong[data-long=true] { font-size: 13px; line-height: 26px; }
 .ac-room .ac-error { margin-top: 16px; padding: 11px; color: #903421; background: #f9ede3; border-radius: 8px; overflow-wrap: anywhere; }
 .ac-room footer {

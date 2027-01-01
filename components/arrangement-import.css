@@ -1,0 +1,80 @@
+.arrangement-import {
+  width: min(516px, calc(100vw - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 30px);
+  margin: auto;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--card);
+  color: var(--foreground);
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  --inset: clamp(14px, 4vw, 24px);
+}
+.arrangement-import[open] { display: flex; flex-direction: column; }
+.arrangement-import::backdrop { background: #1b261f75; }
+.arrangement-import :is(header, h2, footer, button, li, .arr-import-file) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.arrangement-import :is(header, footer) { flex: none; padding: 12px var(--inset); }
+.arrangement-import :is(header, li) { justify-content: space-between; }
+.arrangement-import h2 { font-size: 18px; font-weight: 600; }
+.arrangement-import svg { flex: none; }
+.arrangement-import button {
+  justify-content: center;
+  min-width: 40px;
+  min-height: 42px;
+  border-radius: 8px;
+}
+.arrangement-import button:focus-visible, .arr-import-file:focus-within {
+  outline: 2px solid var(--room-clay);
+  outline-offset: 2px;
+}
+.arrangement-import :is(h2, .arr-import-file) > svg { color: var(--room-clay); }
+.arr-import-body { overflow-y: auto; overscroll-behavior: contain; padding: 4px var(--inset) 18px; }
+.arr-import-file {
+  position: relative;
+  padding: 16px 12px;
+  border: 1px dashed #bdb39d;
+  border-radius: 10px;
+  background: #f8f5ed;
+}
+.arr-import-file input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.arr-import-file strong, .arr-import-preview h3 { color: var(--room-forest); font-weight: 600; }
+.arr-import-file small { display: block; margin-top: 2px; color: var(--room-muted); font-size: 12px; }
+.arr-import-preview { margin-top: 14px; }
+.arr-import-preview h3 { font: 600 20px/1.5 "Songti SC", SimSun, serif; }
+.arr-import-preview ol { border-block: 1px solid var(--border); margin-block: 10px; padding: 6px 0; }
+.arr-import-preview li { padding-block: 3px; }
+.arr-import-preview li span:last-child { flex: none; font-variant-numeric: tabular-nums; }
+.arr-import-body p { margin-top: 10px; }
+.arr-import-body p, .arr-import-preview li span:last-child { color: var(--room-muted); font-size: 13px; }
+.arr-import-body .arr-import-notice { color: #8b4125; padding: 8px 12px; border-radius: 8px; background: #fcf0e5; }
+.arr-import-body .arr-import-target { color: var(--foreground); margin-top: 14px; }
+.arrangement-import footer { justify-content: flex-end; border-top: 1px solid var(--border); }
+.arrangement-import footer button { padding-inline: 16px; font-weight: 500; border: 1px solid var(--border); }
+.arrangement-import footer button:last-child { background: var(--room-forest); color: #fff; }
+.arrangement-import button:disabled { opacity: .48; cursor: not-allowed; }
+.arrangement-import header button:hover, .arr-import-file:hover,
+.arrangement-import footer button:first-child:hover { background: #efebdf; }
+.arrangement-import footer button:last-child:hover:enabled { background: #26362b; }
+@media (max-height: 520px) {
+  .arrangement-import :is(header, footer) { padding-block: 4px; }
+  .arr-import-file { padding-block: 6px; }
+  .arr-import-preview { display: flex; flex-direction: column; margin-top: 8px; }
+  .arr-import-preview h3 { font-size: 18px; }
+  .arr-import-preview p { margin-top: 4px; }
+  /* Keep pitch and practice warnings in view before the long section list. */
+  .arr-import-preview ol { order: 1; margin-block: 6px; }
+}

@@ -17,6 +17,7 @@ import {
   vocalPitchForKey,
   lyricVocalNote,
 } from "./vocal-score";
+import { expressionFields, isLinkedTechnique } from "./guitar-expression";
 export type ScoreCursor = {
   barId: string;
   eventId: string;
@@ -89,6 +90,7 @@ function explicit(e: ArrangementEvent, a: Arrangement): Note[] {
     offsetTick: n.offsetTick,
     stringIndex: n.stringIndex,
     fret: n.fret,
+    ...expressionFields(n),
     durationTicks: n.durationTicks,
     ...(n.gateTicks !== n.durationTicks ? { sustainTicks: n.gateTicks } : {}),
     ...(n.marker ? { marker: n.marker } : {}),
@@ -221,22 +223,34 @@ export function copyPassage(a: Arrangement, span: TickSpan): ScorePassage {
       at += e.durationTicks;
     }
   });
+  // A fragment may begin inside the source note. Do not attach a copied
+  // destination to an unrelated earlier pitch when pasting elsewhere.
+  const copiedStrings = new Set<number>();
   const notes = writtenNotes(a)
     .filter((n) => n.startTick >= span.start && n.startTick < span.end)
-    .map((n) => ({
-      start: n.startTick - span.start,
-      offsetTick: 0,
-      stringIndex: n.stringIndex,
-      fret: n.fret,
-      durationTicks: Math.min(n.durationTicks, span.end - n.startTick),
-      ...(n.gateTicks !== n.durationTicks
-        ? { sustainTicks: Math.min(n.gateTicks, span.end - n.startTick) }
-        : {}),
-      ...(n.marker ? { marker: n.marker } : {}),
-      ...(n.tieToNext && n.startTick + n.durationTicks < span.end
-        ? { tieToNext: true }
-        : {}),
-    }));
+    .map((n) => {
+      const hasSource = copiedStrings.has(n.stringIndex);
+      copiedStrings.add(n.stringIndex);
+      return {
+        start: n.startTick - span.start,
+        ...expressionFields({
+          accent: n.accent,
+          technique: isLinkedTechnique(n.technique) && !hasSource
+            ? undefined : n.technique,
+        }),
+        offsetTick: 0,
+        stringIndex: n.stringIndex,
+        fret: n.fret,
+        durationTicks: Math.min(n.durationTicks, span.end - n.startTick),
+        ...(n.gateTicks !== n.durationTicks
+          ? { sustainTicks: Math.min(n.gateTicks, span.end - n.startTick) }
+          : {}),
+        ...(n.marker ? { marker: n.marker } : {}),
+        ...(n.tieToNext && n.startTick + n.durationTicks < span.end
+          ? { tieToNext: true }
+          : {}),
+      };
+    });
   const vocalNotes: NonNullable<ScorePassage["vocalNotes"]> = writtenVocalNotes(
     a,
   )
@@ -353,7 +367,11 @@ export function pastePassage(
               onset = Math.max(ns, base);
             if (onset < start || onset >= stop || ne <= onset) continue;
             const carry = ns < base;
+            if (ne > base + size && n.technique === "harmonic")
+              throw Error("粘贴会让自然泛音跨越小节，请缩短时值或更换位置。");
+            if (carry && n.technique === "mute") continue;
             notes.push({
+              ...(!carry ? expressionFields(n) : {}),
               offsetTick: onset - start,
               stringIndex: n.stringIndex,
               fret: n.fret,
@@ -370,7 +388,7 @@ export function pastePassage(
               (!carry || fragment.chord?.frets[n.stringIndex] === n.fret)
                 ? { marker: n.marker }
                 : {}),
-              ...(ne > base + size || n.tieToNext ? { tieToNext: true } : {}),
+              ...((ne > base + size || n.tieToNext) && n.technique !== "mute" ? { tieToNext: true } : {}),
             });
           }
           fragments.push({

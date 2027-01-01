@@ -8,6 +8,7 @@ import {
   type ArrangementEvent,
 } from "./arrangement";
 import { rhythmShape } from "./notation";
+import { expressionFields } from "./guitar-expression";
 
 type Note = NonNullable<ArrangementEvent["notes"]>[number];
 export type EngravingOrigin = {
@@ -155,6 +156,7 @@ export function engraveScore(arrangement: Arrangement): ScoreEngraving {
     const sourceKey = scoreEngravingKey(note);
     if (
       rhythmShape(note.durationTicks) ||
+      note.technique === "mute" ||
       note.fret < 0 ||
       counts.get(sourceKey)! > 1
     )
@@ -203,6 +205,7 @@ export function engraveScore(arrangement: Arrangement): ScoreEngraving {
           ? Math.min(part.duration, note.gateTicks - elapsed)
           : note.gateTicks - elapsed;
       const displayed: Note = {
+        ...(i === 0 ? expressionFields(note) : {}),
         offsetTick: part.tick - destination.start,
         stringIndex: note.stringIndex,
         fret: note.fret,

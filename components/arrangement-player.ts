@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { audioContext, pluck, melodyTone } from "@/lib/audio";
+import { audioContext, melodyTone } from "@/lib/audio";
+import { scheduleGuitarString } from "@/lib/guitar-sound";
 import { rhythmPercussion, scheduleMutedStrum } from "@/lib/rhythm-audio";
 import {
   countInPlan,
@@ -97,7 +98,7 @@ export function startArrangementAudio(
       track(scheduleCountInClick(ctx, onset, note.accent));
       return;
     }
-    const accented = accents?.has(note.startTick) ?? false;
+    const accented = !!accents?.has(note.startTick) || (note.sound === "guitar" && !!note.accent);
     if (note.sound === "muted") {
       const until = startAt + cycle.start + plan.totalTicks * cycle.seconds;
       if (until > onset) track(scheduleMutedStrum(ctx, onset, until, accented));
@@ -105,10 +106,14 @@ export function startArrangementAudio(
     }
     const end = at + note.gateTicks * cycle.seconds;
     if (end <= onset) return;
+    if (note.sound === "guitar" && note.technique === "mute") {
+      track(scheduleMutedStrum(ctx, onset, end, accented));
+      return;
+    }
     const start = onset + Math.min(note.delaySeconds, (end - onset) * 0.5);
     track(note.sound === "vocal"
       ? melodyTone(note.midi, start, end)
-      : pluck(note.midi, start, accented ? 0.39 : 0.26, end));
+      : scheduleGuitarString(ctx, note.midi, start, accented ? 0.39 : 0.26, end, arrangement.tone, note));
   }
   function schedule() {
     if (closed || !notes.length) return;

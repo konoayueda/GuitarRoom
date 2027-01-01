@@ -12,6 +12,7 @@ import {
   type WrittenNote,
 } from "./arrangement";
 import { cursorAt, cursorTick, type ScoreCursor } from "./score-editing";
+import { expressionFields, expressionIssues, naturalHarmonics, type GuitarTechnique } from "./guitar-expression";
 
 type Note = NonNullable<ArrangementEvent["notes"]>[number];
 const noteKey = (n: {
@@ -55,6 +56,7 @@ export function scoreNoteDuration(a: Arrangement, cursor: ScoreCursor) {
 
 function explicitNotes(e: ArrangementEvent, a: Arrangement): Note[] {
   return eventAttacks(e, a.pattern).map((n) => ({
+    ...expressionFields(n),
     offsetTick: n.offsetTick,
     stringIndex: n.stringIndex,
     fret: n.fret,
@@ -63,6 +65,42 @@ function explicitNotes(e: ArrangementEvent, a: Arrangement): Note[] {
     ...(n.marker ? { marker: n.marker } : {}),
     ...(n.tieToNext ? { tieToNext: true } : {}),
   }));
+}
+
+/** Edit a single written attack. Freeze an automatic pattern only in this event. */
+export function setScoreExpression(
+  a: Arrangement,
+  cursor: ScoreCursor,
+  patch: { technique?: GuitarTechnique | null; accent?: boolean },
+): Arrangement {
+  const { note } = selectedNote(a, cursor);
+  if (!note) throw Error("请先在六线谱上选中要标记的音。");
+  const updated: Arrangement = {
+    ...a,
+    sections: a.sections.map(section => ({
+      ...section,
+      bars: section.bars.map(bar => bar.id !== cursor.barId ? bar : ({
+        ...bar,
+        events: bar.events.map(event => event.id !== cursor.eventId ? event : ({
+          ...event,
+          notes: (event.notes ?? explicitNotes(event, a)).map(n => {
+            if (n.offsetTick !== cursor.tick || n.stringIndex !== cursor.stringIndex) return n;
+            const next = { ...n };
+            if (patch.technique === null) delete next.technique;
+            else if (patch.technique) next.technique = patch.technique;
+            if (patch.accent === false) delete next.accent;
+            else if (patch.accent) next.accent = true;
+            return next;
+          }),
+        })),
+      })),
+    })),
+  };
+  const reason = expressionIssues(writtenNotes(updated)).values().next().value;
+  if (reason) throw Error(reason);
+  if (!arrangementSchema.safeParse(updated).success)
+    throw Error("请先核对小节时值、和弦与延音连接。");
+  return updated;
 }
 
 function replaceNotes(
@@ -105,7 +143,7 @@ function replaceNotes(
       })),
     })),
   };
-  if (preserveUnchanged) return result;
+  if (preserveUnchanged && !expressionIssues(writtenNotes(result)).size) return result;
   const repaired = repairNoteLinks(result);
   // Guitar-only edits must not normalize a separate vocal or lyric track.
   return {
@@ -164,6 +202,7 @@ function planScoreNote(
       ? notes.find((n) => n.barId === cursor.barId && n.startTick === start)
       : undefined;
   if (sameOnset) {
+    if (sameOnset.technique === "mute") throw Error("此处已有切音，请先移除切音再添加弦音。");
     if (!Number.isInteger(ticks) || ticks < 1 || ticks > 96)
       throw Error("音符时值须在三十二分三连音到全音符之间。");
     ticks = sameOnset.durationTicks;
@@ -211,6 +250,12 @@ function planScoreNote(
       .bar.events.find((e) => e.id === destination.eventId)!;
     const stop = Math.min(end, (Math.floor(onset / size) + 1) * size);
     const part: Note = {
+      ...(onset === start && note ? expressionFields({
+        ...note,
+        technique: (note.technique === "mute" && inheritOnset) ||
+          (note.technique === "harmonic" && (marker || !naturalHarmonics[pitch]))
+          ? undefined : note.technique,
+      }) : {}),
       offsetTick: destination.tick!,
       stringIndex,
       fret: pitch,
@@ -331,6 +376,8 @@ type TiePlan = {
 function tiePlan(a: Arrangement, cursor: ScoreCursor): TiePlan {
   const { notes, note } = selectedNote(a, cursor);
   if (!note) throw Error("请先在谱面选择一个音符，再添加延音。");
+  if (note.technique === "mute") throw Error("切音不能延长发声。");
+  if (note.technique === "harmonic") throw Error("请先取消自然泛音，再添加延音。");
   if (note.fret < 0 || !Number.isInteger(note.fret))
     throw Error("这个 × 缺少可弹的和弦按法，请先设置和弦或输入数字品位。");
   const end = note.startTick + note.durationTicks;
@@ -344,6 +391,8 @@ function tiePlan(a: Arrangement, cursor: ScoreCursor): TiePlan {
   const next = nextOnString(notes, note);
   if (next && next.startTick < end)
     throw Error("当前音符与后面的同弦音符重叠，请先缩短时值。");
+  if (next?.fret === note.fret && (next.technique || next.accent))
+    throw Error("后音已标记技巧或重音，请先移除标记再连接延音。");
   if (next?.fret === note.fret)
     return {
       action: "connect",
@@ -373,6 +422,7 @@ function tiePlan(a: Arrangement, cursor: ScoreCursor): TiePlan {
 
 function noteFromWritten(note: WrittenNote): Note {
   return {
+    ...expressionFields(note),
     offsetTick: note.offsetTick,
     stringIndex: note.stringIndex,
     fret: note.fret,
@@ -416,6 +466,7 @@ function applyTiePlan(a: Arrangement, plan: TiePlan): Arrangement {
         .bar.events.find((e) => e.id === destination.eventId)!;
       const stop = Math.min(plan.end, (Math.floor(onset / size) + 1) * size);
       const part: Note = {
+        ...(onset === note.startTick ? expressionFields(note) : {}),
         offsetTick: destination.tick!,
         stringIndex: note.stringIndex,
         fret: note.fret,

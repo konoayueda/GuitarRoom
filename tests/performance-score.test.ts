@@ -57,6 +57,55 @@ test("跨小节延音只评首拨，独立选中延音所在的小节时重新�
   assert.deepEqual(buildScoreTargets(chosen, music, 0).map(t => [t.bar, t.ms, t.midi]), [[2, 0, 48]]);
 });
 
+test("击、勾、滑不要求重新起音，可容忍连奏产生的一次瞬态，切音只评节奏", () => {
+  const music = score([{ ...makeEvent(C, 96), notes: [
+    { stringIndex: 1, fret: 0, offsetTick: 0, durationTicks: 12 },
+    { stringIndex: 1, fret: 2, offsetTick: 12, durationTicks: 12, technique: "hammer" },
+    { stringIndex: 1, fret: 4, offsetTick: 24, durationTicks: 12, technique: "slide" },
+    { stringIndex: 1, fret: 0, offsetTick: 36, durationTicks: 12, technique: "pull" },
+    { stringIndex: 2, fret: 0, offsetTick: 48, durationTicks: 24, technique: "mute" },
+    { stringIndex: 1, fret: 0, offsetTick: 72, durationTicks: 24, technique: "palm" },
+  ] }]);
+  const targets = buildScoreTargets(buildPlayback(music), music, 0, [48]);
+  assert.deepEqual(targets.map(t => [t.ms, t.kind, t.midi]), [
+    [0, "single", 45], [1000, "mute", undefined], [1500, "single", 45],
+  ]);
+  assert.deepEqual(targets[0].legatoMs, [250, 500, 750]);
+  const grade = (...strokes: number[]) => scorePerformance(targets,
+    [0, ...strokes, 1000, 1500].map(ms => ({ ms: ms + 70, hz: 110 })), { latencyMs: 70 });
+  assert.equal(grade().total, 100);
+  assert.equal(grade(260, 490, 750).total, 100);
+  assert.equal(grade(260, 285, 490).extra, 1);
+  assert.equal(grade(360).extra, 1);
+  assert.equal(grade().pitchExpected, 2);
+});
+
+test("连奏与拨弦重叠时只考察拨弦节奏，选段从目标音开始则按普通起音评分", () => {
+  const music = score(
+    [{ ...makeEvent(C, 96), notes: [{ stringIndex: 1, offsetTick: 0, fret: 0, durationTicks: 96 }] }],
+    [{ ...makeEvent(C, 96), notes: [
+      { stringIndex: 1, offsetTick: 0, fret: 2, technique: "hammer" },
+      { stringIndex: 3, offsetTick: 0, fret: 0 },
+    ] }],
+  );
+  const targets = buildScoreTargets(buildPlayback(music), music, 1);
+  assert.deepEqual(targets[1].strings, [3]);
+  assert.deepEqual(targets[1].legatoStrings, [5]);
+  assert.equal(targets[1].kind, "chord");
+  const chosen = buildPlayback(music, { from: "bar1", to: "bar1" });
+  assert.deepEqual(buildScoreTargets(chosen, music, 1)[0].strings, [5, 3]);
+});
+
+test("自然泛音保留触弦品位，按实际泛音和变调夹后的音高评分", () => {
+  const music = score([{ ...makeEvent(C, 96), notes: [
+    { stringIndex: 0, fret: 5, offsetTick: 0, durationTicks: 96, technique: "harmonic" },
+  ] }]);
+  const targets = buildScoreTargets(buildPlayback(music), music, 5);
+  assert.equal(targets[0].harmonicFret, 5);
+  assert.equal(targets[0].midi, 69);
+  assert.equal(scorePerformance(targets, [{ ms: 0, hz: 440 }]).total, 100);
+});
+
 test("跨选段首尾的换指专项按裁切后的起点和实际小节号对齐", () => {
   const music = score([makeEvent(C, 24), makeEvent(null, 72)], [makeEvent(null, 72), makeEvent(Am, 24)]);
   const plan = buildDrillPlayback(music, buildPlayback(music), { startTick: 168, endTick: 216 });

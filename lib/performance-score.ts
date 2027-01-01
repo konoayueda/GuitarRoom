@@ -8,8 +8,14 @@ export type ScoreTarget = {
   bar: number;
   tick: number;
   midi?: number;
+  /** Natural harmonics sound above the indicated touch point. */
+  harmonicFret?: number;
   strings: number[];
   kind: "single" | "chord" | "mute";
+  /** Left-hand changes between this pick and the next can create transients. */
+  legatoMs?: number[];
+  /** Additional strings sounding without a pick at this very instant. */
+  legatoStrings?: number[];
 };
 
 export type PlayedNote = { ms: number; hz?: number };
@@ -60,16 +66,28 @@ export function buildScoreTargets(
     let end = i + 1;
     while (end < attacks.length && attacks[end].startTick === tick) end++;
     const base = { bar: first.bar.number, tick, ms: tick * msPerTick };
-    if (end === i + 1) {
-      targets.push({ ...base, kind: "single", strings: [6 - first.stringIndex], midi: first.midi });
+    if (first.technique === "mute") {
+      targets.push({ ...base, kind: "mute", strings: [] });
+    } else if (end === i + 1 && first.fromMidi === undefined) {
+      targets.push({ ...base, kind: "single", strings: [6 - first.stringIndex], midi: first.midi,
+        ...(first.technique === "harmonic" ? { harmonicFret: first.fret } : {}) });
     } else {
       const group = attacks.slice(i, end).sort((a, b) => a.delaySeconds - b.delaySeconds);
-      targets.push({ ...base, kind: "chord", strings: group.map(n => 6 - n.stringIndex) });
+      const strings = group.filter(n => n.fromMidi === undefined).map(n => 6 - n.stringIndex);
+      const legatoStrings = group.filter(n => n.fromMidi !== undefined).map(n => 6 - n.stringIndex);
+      if (!strings.length) {
+        const previous = targets.at(-1);
+        if (previous) (previous.legatoMs ??= []).push(base.ms);
+      } else {
+        // A simultaneous pluck and slide is polyphonic, even if the player
+        // only needs to pick one string. Do not estimate its pitch.
+        targets.push({ ...base, kind: "chord", strings, ...(legatoStrings.length ? { legatoStrings } : {}) });
+      }
     }
     i = end;
   }
   if (!muted.length) return targets;
-  // A muted stroke is an unpitched percussion event outside the note track.
+  // Standalone rhythm drills still provide a separate percussion track.
   const occupied = new Set(targets.map(t => t.tick));
   let bar = 0;
   for (const tick of [...new Set(muted)].sort((a, b) => a - b)) {
@@ -85,6 +103,32 @@ export function buildScoreTargets(
 const byTime = (a: { ms: number }, b: { ms: number }) => a.ms - b.ms;
 const maxWindowMs = 150;
 
+// A hammer-on or pull-off may trigger the onset detector. Ignore at most
+// one such transient per written change, never a neighbouring picked note.
+function withoutLegato(targets: ScoreTarget[], input: PlayedNote[], latency: number) {
+  if (!targets.some(t => t.legatoMs?.length)) return input;
+  const ignored = new Set<number>();
+  let cursor = 0;
+  for (const [i, target] of targets.entries()) {
+    const changes = target.legatoMs ?? [];
+    for (const [j, ms] of changes.entries()) {
+      const before = changes[j - 1] ?? target.ms;
+      const after = changes[j + 1] ?? targets[i + 1]?.ms ?? Infinity;
+      const center = ms + latency;
+      const left = center - Math.min(80, (ms - before) / 2);
+      const right = center + Math.min(80, (after - ms) / 2);
+      while (cursor < input.length && input[cursor].ms <= left) cursor++;
+      let closest = cursor;
+      while (cursor < input.length && input[cursor].ms < right) {
+        if (Math.abs(input[cursor].ms - center) < Math.abs(input[closest].ms - center)) closest = cursor;
+        cursor++;
+      }
+      if (cursor > closest) ignored.add(closest);
+    }
+  }
+  return input.filter((_, i) => !ignored.has(i));
+}
+
 /** Closest onset wins within each target's disjoint window. Looking at
  * timing alone for alignment avoids cherry-picking the best-pitched note.
  * After sorting, both cursors advance only forward, even on long pieces. */
@@ -96,7 +140,7 @@ export function scorePerformance(
   const latency = Number.isFinite(latencyMs) ? latencyMs : 0;
   const reference = Number.isFinite(a4) && a4 > 0 ? a4 : 440;
   const expected = targets.filter(t => Number.isFinite(t.ms)).sort(byTime);
-  const input = played.filter(n => Number.isFinite(n.ms)).sort(byTime);
+  const input = withoutLegato(expected, played.filter(n => Number.isFinite(n.ms)).sort(byTime), latency);
   const result: PerformanceResult = {
     total: null, rhythm: null, pitch: null,
     expected: expected.length, played: input.length,
@@ -110,8 +154,9 @@ export function scorePerformance(
     const midi = target.kind === "single" ? target.midi : undefined;
     if (midi !== undefined) result.pitchExpected++;
 
-    const left = Math.min(maxWindowMs, (target.ms - (expected[i - 1]?.ms ?? -Infinity)) / 2);
-    const halfGap = ((expected[i + 1]?.ms ?? Infinity) - target.ms) / 2;
+    const previous = expected[i - 1];
+    const left = Math.min(maxWindowMs, (target.ms - (previous?.legatoMs?.at(-1) ?? previous?.ms ?? -Infinity)) / 2);
+    const halfGap = ((target.legatoMs?.[0] ?? expected[i + 1]?.ms ?? Infinity) - target.ms) / 2;
     const right = Math.min(maxWindowMs, halfGap);
     const center = target.ms + latency;
     let best: PlayedNote | undefined;

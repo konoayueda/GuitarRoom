@@ -24,6 +24,8 @@ import {
   ArrowUp,
   ArrowDown,
   FileText,
+  Printer,
+  FileUp,
   Download,
   X,
   RotateCcw,
@@ -36,6 +38,11 @@ import {
   ChevronRight,
 } from "lucide-react";
 import ScoreNoteTools from "./score-note-tools";
+import ScorePrint from "./score-print";
+import ArrangementImport from "./arrangement-import";
+import ScoreExpression, { ToneControl } from "./score-expression";
+import { guitarTechniques, techniqueNames, type GuitarTechnique } from "@/lib/guitar-expression";
+import { appendTechniqueStudy } from "@/lib/technique-study";
 import { ScoreStrokeTools } from "./score-stroke-tools";
 import { initialArrangementForScore } from "@/lib/score-key";
 import { changeArrangementMeter } from "@/lib/arrangement-meter";
@@ -109,6 +116,7 @@ import {
 } from "@/lib/arrangement-edit";
 import {
   putScoreNote,
+  setScoreExpression,
   removeScoreNote,
   setOnsetDuration,
   scoreNoteDuration,
@@ -254,6 +262,8 @@ export default function ArrangementEditor({
   const chordPickerTargetRef = useRef<ScoreSelection | null>(null);
   const [help, setHelp] = useState(false);
   const [settings, setSettings] = useState(false);
+  const [printing, setPrinting] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [accompaniment, setAccompaniment] = useState<{
     progression?: string;
     meter?: Arrangement["meter"];
@@ -499,6 +509,30 @@ export default function ArrangementEditor({
       disabled={locked || value.sections.length >= 16 || bars.length >= 128}
       onClick={() => openAccompaniment()}>
       <Music2 size={15} />自动编排
+    </button>
+  );
+  const importButton = (
+    <button type="button" className="button secondary-button" disabled={locked}
+      onClick={() => { setSettings(false); setImporting(true); }}>
+      <FileUp size={15} />导入编排 JSON
+    </button>
+  );
+  const studyButton = (
+    <button type="button" className="button secondary-button"
+      disabled={locked || value.sections.length >= 16 || bars.length > 124}
+      onClick={() => {
+        const next = appendTechniqueStudy(value, currentPageId);
+        const bar = next.sections.at(-1)!.bars[0];
+        change(next, false, true);
+        setLane("guitar");
+        setSettings(false);
+        setScope("all");
+        setAnchor(null);
+        setRangeMode(false);
+        setSelected({ barId: bar.id, eventId: bar.events[0].id, tick: 12, stringIndex: 5 });
+        revealBar(bar.id);
+      }}>
+      <Plus size={15} />追加技巧练习 · 4 小节
     </button>
   );
   useImperativeHandle(ref, () => ({
@@ -1268,7 +1302,7 @@ export default function ArrangementEditor({
         n.offsetTick === selection.tick &&
         n.stringIndex === selection.stringIndex,
     );
-    if ((note?.fret ?? null) === fret && note?.marker === marker) return false;
+    if ((note?.fret ?? null) === fret && note?.marker === marker && note?.technique !== "mute") return false;
     try {
       change(
         fret === null
@@ -1303,9 +1337,34 @@ export default function ArrangementEditor({
     }
     putNote(selection, fret, false, "cross");
   }
+  function applyExpression(action: GuitarTechnique | "accent") {
+    if (locked) return;
+    try {
+      change(setScoreExpression(value, selected, action === "accent"
+        ? { accent: !currentNote?.accent }
+        : { technique: currentNote?.technique === action ? null : action }), false, true);
+    } catch (error) {
+      toast.error((error as Error).message);
+    }
+  }
+  function chooseTone(tone: NonNullable<Arrangement["tone"]>) {
+    const next = { ...value };
+    if (tone === "steel") delete next.tone;
+    else next.tone = tone;
+    change(next, false, true);
+  }
   function noteKey(e: KeyboardEvent<SVGGElement>, selection: ScoreSelection) {
     if (editorKey(e)) return;
     if (locked || e.ctrlKey || e.metaKey || e.altKey) return;
+    const shortcuts: Record<string, GuitarTechnique | "accent"> = {
+      h: "hammer", p: "pull", s: "slide", n: "harmonic", m: "palm", k: "mute", ">": "accent",
+    };
+    const action = shortcuts[e.key.toLowerCase()];
+    if (action) {
+      e.preventDefault();
+      if (!e.repeat) applyExpression(action);
+      return;
+    }
     if (["+", "=", "-", "_", ".", "/", "r", "R", "l", "L"].includes(e.key)) {
       e.preventDefault();
       const shape = rhythmShape(currentDuration),
@@ -1503,6 +1562,7 @@ export default function ArrangementEditor({
   }
   async function play() {
     try {
+      setSettings(false);
       onPlay();
       await player.play();
     } catch {
@@ -2105,6 +2165,18 @@ export default function ArrangementEditor({
     if (contextKind === "guitar") {
       contextGroups.push([
         {
+          id: "technique",
+          label: "演奏技巧",
+          disabled: locked || !currentNote,
+          children: [
+            ...guitarTechniques.map(key => menuItem(
+              "technique-" + key, techniqueNames[key], () => applyExpression(key),
+              false, currentNote?.technique === key,
+            )),
+            menuItem("technique-accent", "重音", () => applyExpression("accent"), false, !!currentNote?.accent),
+          ],
+        },
+        {
           ...menuItem(
             "tie",
             "延音到后音",
@@ -2478,6 +2550,27 @@ export default function ArrangementEditor({
           toast.success("已追加伴奏段落，可继续编辑或撤销。记得保存编排。");
         }}
       />}
+      {active && printing && <ScorePrint arrangement={value} title={score.title}
+        capo={score.capo} onClose={() => setPrinting(false)} />}
+      {active && importing && <ArrangementImport score={score} current={value}
+        onClose={() => setImporting(false)}
+        onApply={next => {
+          if (locked) return;
+          change(next, false, true);
+          const bar = next.sections[0].bars[0];
+          setSelected({ barId: bar.id, eventId: bar.events[0].id });
+          setVocalCursor({ barId: bar.id, tick: 0 });
+          setLyricCursor({ barId: bar.id, tick: 0, verse: 0 });
+          setAnchor(null);
+          setRangeMode(false);
+          setLane("guitar");
+          setScope("all");
+          setFrom("");
+          setTo("");
+          setImporting(false);
+          revealBar(bar.id);
+          toast.success("已导入写谱草稿，可撤销。确认后请保存编排。");
+        }} />}
       <ScoreChordPicker
         open={!!chordPickerTarget}
         onOpenChange={closeChordPicker}
@@ -2541,6 +2634,12 @@ export default function ArrangementEditor({
         )}
         {lane === "guitar" ? (
           <ScoreNoteTools
+            expression={<ScoreExpression
+              note={selectedWritten} previous={previousWritten}
+              simultaneous={onsetWritten.length > 1}
+              locked={locked} active={active}
+              apply={applyExpression} tone={value.tone} onChange={chooseTone} onPlay={onPlay}
+            />}
             duration={currentDuration}
             onDuration={applyDuration}
             locked={locked}
@@ -2823,7 +2922,15 @@ export default function ArrangementEditor({
                   />
                 </label>
                 <span className="score-capo">Capo {score.capo} · 标准调弦</span>
+                <ToneControl tone={value.tone} onChange={chooseTone} onPlay={onPlay} />
                 {generateButton}
+                {studyButton}
+                {importButton}
+                <button className="button secondary-button" disabled={!bars.length || invalid}
+                  aria-label="打印与导出 PDF、PNG"
+                  onClick={() => { setSettings(false); setPrinting(true); }}>
+                  <Printer size={15} />打印与导出 PDF、PNG
+                </button>
                 <button className="button secondary-button" onClick={() => { setSettings(false); onRecognize(); }}>
                   <ScanLine size={15} />
                   从原谱识别
@@ -2877,6 +2984,8 @@ export default function ArrangementEditor({
             建立第一段
           </button>
           {generateButton}
+          {studyButton}
+          {importButton}
           {score.demoId !== undefined && (
             <button
               className="button secondary-button"
@@ -2884,6 +2993,7 @@ export default function ArrangementEditor({
               onClick={() =>
                 change({
                   ...sampleArrangement(score.demoId!, currentPageId),
+                  ...(value.tone ? { tone: value.tone } : {}),
                   vocalKey: value.vocalKey ?? "C",
                 })
               }
@@ -3153,9 +3263,10 @@ export default function ArrangementEditor({
         </div>
       )}
       <div className="arrangement-savebar">
+        {!!bars.length && importButton}
         <button
           className="button secondary-button"
-          disabled={!bars.length}
+          disabled={!bars.length || invalid}
           onClick={() =>
             downloadBlob(
               new Blob(
@@ -3178,7 +3289,11 @@ export default function ArrangementEditor({
           }
         >
           <Download size={14} />
-          导出编排
+          导出编排 JSON
+        </button>
+        <button className="button secondary-button" disabled={!bars.length || invalid || locked}
+          onClick={() => setPrinting(true)}>
+          <Printer size={15} />打印 / PDF / PNG
         </button>
         <span>
           {invalid

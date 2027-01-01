@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { ChevronDown } from "lucide-react";
 import type { Arrangement } from "@/lib/arrangement";
+import { isLinkedTechnique, techniqueMarks, techniqueNames } from "@/lib/guitar-expression";
 import { landingOffset, type LandingTask, type LandingRow, type LandingPlan } from "@/lib/landing-priority";
 import type { PickGroup } from "@/lib/picking-order";
 
@@ -30,14 +31,28 @@ function taskText(task: LandingTask) {
 }
 
 function kind(group: PickGroup) {
+  const linked = group.notes.find(n => isLinkedTechnique(n.technique))?.technique;
+  if (linked) return group.notes.length === 1 ? techniqueNames[linked] : "含连奏";
+  if (group.notes.some(n => n.technique === "harmonic")) return "泛音";
   return group.notes.length > 1 ? strokes[group.stroke] : "单拨";
 }
 
 function strings(group: PickGroup) {
-  return group.notes.map(n => n.string).join(group.stroke === "pluck" ? " + " : " → ");
+  return group.notes.map(n => n.string + (n.technique ? techniqueMarks[n.technique] : ""))
+    .join(group.stroke === "pluck" ? " + " : " → ");
 }
 
 function rowText(row: LandingRow, brief = false) {
+  const legato = row.pick.notes.filter(n => isLinkedTechnique(n.technique));
+  const harmonics = row.pick.notes.filter(n => n.technique === "harmonic");
+  if ((legato.length || harmonics.length) && !row.tasks.some(t => t.kind === "conflict")) {
+    const picked = row.pick.notes.filter(n => !isLinkedTechnique(n.technique) && n.technique !== "harmonic");
+    return [
+      ...(picked.length ? ["拨 " + picked.map(n => n.string).join("、") + " 弦"] : []),
+      ...harmonics.map(n => "轻触 " + n.string + " 弦 " + n.fret + " 品泛音"),
+      ...legato.map(n => n.string + " 弦" + techniqueNames[n.technique!] + "到" + (n.fret ? n.fret + " 品" : "空弦")),
+    ].join("，") + (legato.length ? "，连奏弦不重拨" : "");
+  }
   const changes = row.tasks.filter(t => t.kind !== "hold" && t.kind !== "open");
   if (brief && row.pick.notes.length > 1) {
     if (changes.some(t => t.kind === "conflict")) return "延音与换指冲突，展开核对";

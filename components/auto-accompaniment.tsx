@@ -19,9 +19,7 @@ type Props = {
 };
 
 function options(patterns: RhythmPattern[]) {
-  return patterns.map(p => <option key={p.id} value={p.id}>
-    {p.name}{p.steps.some(s => s.action === "mute") ? "（含切音）" : ""}
-  </option>);
+  return patterns.map(p => <option key={p.id} value={p.id}>{p.name}</option>);
 }
 
 function symbol(step: RhythmStep, event: ArrangementEvent) {
@@ -29,6 +27,7 @@ function symbol(step: RhythmStep, event: ArrangementEvent) {
   if (step.action === "up") return "↑";
   if (step.action === "hold") return "延";
   if (step.action === "skip") return "空";
+  if (step.action === "mute") return "切";
   return event.notes?.map(n => 6 - n.stringIndex).join("+");
 }
 
@@ -214,11 +213,12 @@ export default function AutoAccompaniment({ music, capo, onApply, onClose, initi
         <div className="ac-cells" style={{ "--ac-cols": cols, "--ac-small": smallCols } as CSSProperties}>
           {events.map((event, i) => <div key={event.id} data-current={event.id === position?.event.event.id}
             data-beat={i * pattern.stepTicks % (pattern.meter === "6/8" ? 12 : 24) === 0}>
-            <small>{event.chord?.name}</small>
+            <small>{event.chord?.name}{pattern.steps[i].accent && <b aria-label="重音">&gt;</b>}</small>
             <strong data-long={(pattern.steps[i].strings?.length ?? 0) > 2}>{symbol(pattern.steps[i], event)}</strong>
           </div>)}
         </div>
-        <p>空表示空挥，延表示延续。{pattern.steps.some(s => s.accent) && "试听和写谱不含重音。"}</p>
+        <p>空表示空挥，延表示延续。{pattern.steps.some(s => s.action === "mute") && "切表示止音拍弦。"}
+          {pattern.steps.some(s => s.accent) && "「>」表示重音，试听和写谱都会保留。"}</p>
       </div>}
       {warning && <p role="alert" className="ac-error">{warning}</p>}
     </div>

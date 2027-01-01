@@ -25,6 +25,8 @@ function describeTargets(piece: PerformancePiece, targets: ScoreTarget[]) {
     const name = target.midi !== undefined ? noteName(target.midi) :
       target.kind === "mute" ? "切音" : event.event.chord?.name || "多弦";
     const action = target.kind === "mute" ? "止音拍弦" :
+      target.harmonicFret ? string + " 弦 · " + target.harmonicFret + " 品泛音" :
+      target.legatoStrings ? "拨 " + target.strings.join("、") + " 弦" :
       fret !== undefined ? string + " 弦 · " + (fret === 0 ? "空弦" : fret + " 品") :
       event.event.stroke === "down" ? "↓ 下扫" : event.event.stroke === "up" ? "↑ 上扫" : "同拨";
     return { name, action, beat, beatMark, bar: target.bar, pass: bar.sectionRepeat > 1 ? bar.sectionPass : undefined };
@@ -155,7 +157,7 @@ export function PerformanceReport({ piece, result, a4, latency }: {
 export function ScoringRules() {
   return <details className="take-rules">
     <summary><CircleHelp size={15}/>评分怎么算</summary>
-    <p>每个单音按节奏 60%、音高 40% 计分。与目标实音相差不超过 50 音分得音高分，音高不清不得这部分分。扫弦、同拨和切音只评起音时机。</p>
+    <p>每个单音按节奏 60%、音高 40% 计分。与目标实音相差不超过 50 音分得音高分，音高不清不得这部分分。扫弦、同拨和切音只评起音时机。击弦、勾弦和滑音的目标音无需重拨，同拍另有拨弦时只评节奏。</p>
     <p>每个目标只匹配一次拨弦。容差最多为前后各 150 毫秒，密集音符会缩短到相邻间隔的一半。各侧容差内最靠近拍点的三分之一算准拍，其余逐渐扣分。漏弹计零分，多弹增加总次数。</p>
     <p>音高分按正确单音数除以目标单音数计算。休止和连音延续无需重拨。快速连拨、其他弦的共振、环境声及设备延迟都可能影响结果，建议先慢练。</p>
   </details>;

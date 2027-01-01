@@ -90,6 +90,8 @@
   background: #f2f0ea;
 }
 .rh-cells small, .rh-cells button > span { font-size: 11px; }
+.rh-cells small b { color: var(--room-clay); font-weight: 800; }
+.rh-cells button[aria-pressed=true] small b { color: #ffcd85; }
 .rh-cells strong {
   font: 600 20px/24px Georgia, serif;
   max-width: 100%;

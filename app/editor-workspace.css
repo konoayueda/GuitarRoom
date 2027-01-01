@@ -521,6 +521,9 @@
     border-top: 1px solid var(--border);
     padding-block: 4px;
   }
+  /* Leave room for the floating fret keypad when scrolling to the last actions. */
+  .reader .gp-arrangement:has(.gp-fret-entry) .arrangement-savebar { margin-bottom: 56px; }
+  .reader .gp-arrangement .arrangement-savebar button { scroll-margin-block-end: 120px; }
   .reader .gp-arrangement .gp-fret-entry > button,
   .reader .gp-arrangement .gp-fret-entry :is(input,select) {
     min-height: 44px;

@@ -46,6 +46,7 @@ function NoteIcon({ ticks }: { ticks: number }) {
   );
 }
 export default function ScoreNoteTools({
+  expression,
   duration,
   onDuration,
   locked,
@@ -69,6 +70,7 @@ export default function ScoreNoteTools({
   onHelp,
   help,
 }: {
+  expression: React.ReactNode;
   duration: number;
   onDuration: (n: number) => void;
   locked: boolean;
@@ -100,6 +102,7 @@ export default function ScoreNoteTools({
   return (
     <div className="gp-note-tools">
       <div className="gp-tool-row" role="toolbar" aria-label="音符与时值工具栏">
+        {expression}
         <div className="gp-duration-group" role="group" aria-label="基本时值">
           {bases.map((n) => (
             <button
@@ -262,6 +265,8 @@ export default function ScoreNoteTools({
           <span>
             <kbd>R</kbd> 休止 · <kbd>L</kbd> 延音 · <kbd>Shift+L</kbd> 接前音
           </span>
+          <span><kbd>H</kbd> 击弦 · <kbd>P</kbd> 勾弦 · <kbd>S</kbd> 滑音</span>
+          <span><kbd>N</kbd> 泛音 · <kbd>M</kbd> 闷音 · <kbd>K</kbd> 切音 · <kbd>&gt;</kbd> 重音</span>
           <span>
             <kbd>Shift+←/→</kbd> 选区
           </span>

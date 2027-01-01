@@ -1,0 +1,173 @@
+.score-print {
+  width: min(872px, calc(100vw - 28px));
+  height: min(1100px, calc(100dvh - 44px));
+  max-height: none;
+  max-width: none;
+  padding: 0;
+  margin: auto;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--card);
+  color: var(--foreground);
+  overflow: hidden;
+  font-size: 14px;
+}
+.score-print[open] { display: flex; flex-direction: column; }
+.score-print::backdrop { background: #1b261f75; }
+.print-top, .print-settings, .print-actions, .print-top h2, .score-print button,
+.print-parts, .print-parts label, .print-settings > label, .print-outputs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.print-top, .print-settings, .print-actions {
+  flex: none;
+  gap: 16px;
+  justify-content: space-between;
+  padding: 12px 22px;
+}
+.print-top { padding-block: 10px 0; }
+.print-top h2 { font-size: 20px; font-weight: 600; }
+.print-top h2 svg { color: var(--primary); }
+.print-top button { width: 40px; height: 40px; justify-content: center; border-radius: 7px; }
+.print-top button:hover { background: var(--muted); }
+.print-settings { min-width: 0; padding-block: 10px 16px; font-size: 13px; color: #605d53; }
+.print-settings > label { min-width: 0; }
+.print-settings > label:first-child { flex: 1; }
+.print-settings select, .print-outputs select {
+  min-width: 0;
+  flex: 1;
+  height: 38px;
+  color: var(--foreground);
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--input);
+  background: white;
+  text-overflow: ellipsis;
+}
+.print-parts { gap: 16px; }
+.print-parts label { min-height: 38px; cursor: pointer; }
+.print-parts label:has(:disabled) { color: var(--muted-foreground); cursor: default; }
+.print-parts input { accent-color: #344238; width: 16px; height: 16px; }
+.print-preview {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 18px;
+  background: #ebe9e2;
+  border-block: 1px solid var(--border);
+}
+.print-actions { line-height: 1.6; }
+.print-actions strong { font-weight: 600; }
+.print-actions p { font-size: 13px; color: #6c675e; }
+.print-actions button {
+  padding: 0 18px;
+  height: 44px;
+  flex: none;
+  color: white;
+  font-weight: 600;
+  background: #344238;
+  border-radius: 8px;
+}
+.print-actions button:hover { background: #25392b; }
+.print-outputs { flex: none; }
+.print-outputs select { font-size: 13px; height: 44px; }
+.print-actions button.print-image { color: #344238; background: #f1f3eb; border: 1px solid #d7ddcf; }
+.print-actions button.print-image:hover { background: #e7ebdf; }
+
+/* Keep paper and staff geometry identical in the dialog and in print. */
+.tab-preview.print-sheet {
+  width: 792px;
+  height: 1120px;
+  padding: 40px 48px 36px;
+  display: grid;
+  grid-template-rows: 90px 920px 34px;
+  margin: auto;
+  background: white;
+  color: #222;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 2px 8px #342c201a;
+  zoom: var(--sheet-zoom, 1);
+}
+.print-sheet + .print-sheet { margin-top: 24px; }
+.print-title { text-align: center; }
+.print-title h3 { font-family: "Songti SC", "SimSun", serif; font-weight: bold; line-height: 1.3; overflow-wrap: anywhere; }
+.print-title p { display: flex; justify-content: center; gap: 24px; font-size: 13px; margin-top: 9px; }
+.print-row figcaption { display: flex; align-items: center; gap: 12px; height: 32px; border-top: 1px solid #ddd; }
+.print-row figcaption strong { font-size: 14px; }
+.print-row figcaption span, .print-row figcaption small { font-size: 12px; }
+.print-row figcaption small { margin-left: auto; color: #555; }
+.print-row .tab-system-scroll { overflow: visible; }
+.print-row .tab-system-svg { width: 100%; height: auto; }
+.print-row .tab-system-headings, .print-row .tab-scroll-hint,
+.print-sheet[data-vocals="false"] [data-vocal-key] { display: none; }
+.print-row .tab-note rect, .print-row .score-chord-open, .print-row .notation-knockout { fill: white; }
+.print-row .tab-note > rect + text { font-size: 16px; font-weight: 600; }
+.print-bottom {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  font-size: 11px;
+  color: #555;
+}
+@media screen and (max-width: 690px) {
+  .score-print { width: calc(100vw - 12px); height: calc(100dvh - 14px); border-radius: 12px; }
+  .print-top, .print-settings, .print-actions { gap: 6px; padding: 8px 12px; }
+  .print-top { padding-block: 4px 0; }
+  .print-top h2 { font-size: 17px; }
+  .print-settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding-bottom: 0; }
+  .print-settings > label { align-items: stretch; flex-direction: column; gap: 4px; }
+  .print-settings select { min-height: 38px; padding-inline: 4px; }
+  .print-parts { grid-column: 1 / -1; }
+  .print-preview { padding: 10px; }
+  .print-actions { font-size: 12px; flex-direction: column; align-items: stretch; }
+  .print-actions p { font-size: 11px; }
+  .print-outputs { gap: 5px; }
+  .print-outputs select { flex: 0 0 86px; padding-inline: 3px; font-size: 12px; }
+  .print-actions button { flex: 1 0 auto; justify-content: center; padding: 0 6px; gap: 5px; }
+}
+@media screen and (max-width: 360px) {
+  .print-outputs:has(select) button svg { display: none; }
+}
+@media screen and (max-height: 500px) {
+  .score-print { height: calc(100dvh - 12px); overflow-y: auto; }
+  .print-preview { min-height: 116px; }
+  .print-top, .print-settings, .print-actions { padding-block: 2px; }
+}
+@page guitar-tab {
+  size: A4 portrait;
+  margin: 0;
+}
+@media print {
+  body:has(> .score-print[open]) {
+    page: guitar-tab;
+    margin: 0;
+    height: auto;
+    overflow: visible;
+    background: white;
+  }
+  body:has(> .score-print[open]) > :not(.score-print),
+  .score-print::backdrop, .score-print > :not(.print-preview) { display: none !important; }
+  .score-print[open], .print-preview {
+    position: static;
+    display: block;
+    overflow: visible;
+    background: white;
+    width: auto;
+    height: auto;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    padding: 0;
+    border: none;
+  }
+  .tab-preview.print-sheet {
+    page: guitar-tab;
+    zoom: 1;
+    break-inside: avoid;
+    margin: 0;
+    box-shadow: none;
+  }
+  .print-sheet + .print-sheet { break-before: page; }
+}

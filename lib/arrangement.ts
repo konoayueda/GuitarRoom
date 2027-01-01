@@ -1,4 +1,7 @@
 import { z } from "zod";
+import {
+  expressionIssues, guitarTechniques, isLinkedTechnique, naturalHarmonics, type GuitarTechnique,
+} from "./guitar-expression";
 import { CHORDS, type Chord } from "./chords";
 import { legacyArrangementSchema } from "./arrangement-legacy";
 import {
@@ -22,6 +25,7 @@ const arrangementShape = z
     bpm: z.number().int().min(30).max(240),
     meter: z.enum(["4/4", "3/4", "6/8"]),
     pattern: z.enum(["strum", "arpeggio"]),
+    tone: z.enum(["steel", "nylon", "clean"]).optional(),
     lyricLineCount: z.number().int().min(1).max(8).optional(),
     lyricFontSize: z
       .number()
@@ -104,6 +108,8 @@ const arrangementShape = z
                                     stringIndex: z.number().int().min(0).max(5),
                                     fret: z.number().int().min(0).max(24),
                                     marker: z.literal("cross").optional(),
+                                    technique: z.enum(guitarTechniques).optional(),
+                                    accent: z.boolean().optional(),
                                     durationTicks: z
                                       .number()
                                       .int()
@@ -541,6 +547,8 @@ export function buildPlayback(
 export type PlaybackPlan = ReturnType<typeof buildPlayback>;
 
 export type ArrangementAttack = {
+  technique?: GuitarTechnique;
+  accent?: boolean;
   offsetTick: number;
   stringIndex: number;
   fret: number;
@@ -573,7 +581,8 @@ export function eventAttacks(
     return notes.map((note) => ({
       ...note,
       fret: noteFret(event, note),
-      midi: tuning[note.stringIndex] + noteFret(event, note) + capo,
+      midi: tuning[note.stringIndex] + capo + (note.technique === "harmonic"
+        ? naturalHarmonics[note.fret] ?? note.fret : noteFret(event, note)),
       delaySeconds:
         (event.stroke ?? (pattern === "strum" ? "down" : "pluck")) === "pluck"
           ? 0
@@ -717,6 +726,8 @@ export function nextOnString(notes: WrittenNote[], note: WrittenNote) {
 export function tieCandidate(notes: WrittenNote[], note: WrittenNote) {
   const next = nextOnString(notes, note);
   return next &&
+    note.technique !== "mute" && next.technique !== "mute" &&
+    note.technique !== "harmonic" && next.technique !== "harmonic" &&
     note.fret >= 0 &&
     next.fret === note.fret &&
     next.startTick <= note.barEnd &&
@@ -736,6 +747,8 @@ export function noteCapacity(notes: WrittenNote[], note: WrittenNote) {
 export function noteProblems(a: Arrangement) {
   const notes = writtenNotes(a),
     problems: { barId: string; message: string; gap: number }[] = [];
+  for (const [note, issue] of expressionIssues(notes))
+    problems.push({ barId: note.barId, gap: 0, message: `第 ${note.barNumber} 小节，${issue}` });
   for (const n of notes) {
     if (n.marker === "cross" && n.fret < 0)
       problems.push({
@@ -773,6 +786,7 @@ export function noteProblems(a: Arrangement) {
 export function repairNoteLinks(a: Arrangement): Arrangement {
   a = repairLyricLinks(repairVocalLinks(a));
   const notes = writtenNotes(a),
+    issues = expressionIssues(notes),
     byKey = new Map(
       notes.map((n) => [
         n.eventId + ":" + n.offsetTick + ":" + n.stringIndex,
@@ -797,6 +811,12 @@ export function repairNoteLinks(a: Arrangement): Arrangement {
                     ? Math.min(n.durationTicks, noteCapacity(notes, written))
                     : undefined;
                   const target = tieCandidate(notes, written);
+                  // Editing the source pitch or inserting a gap can break a
+                  // legato. Keep both pitches and drop only the stale link.
+                  if (issues.has(written) && isLinkedTechnique(n.technique)) {
+                    n = { ...n };
+                    delete n.technique;
+                  }
                   return {
                     ...n,
                     ...(n.marker === "cross" && written.fret >= 0
@@ -878,7 +898,7 @@ export function buildPlaybackAttacks(
         })),
     )
     .sort((a, b) => a.startTick - b.startTick || a.stringIndex - b.stringIndex);
-  type Note = (typeof notes)[number];
+  type Note = (typeof notes)[number] & { fromMidi?: number };
   const output: Note[] = [],
     last = new Map<number, { root: Note; tail: Note }>();
   for (const note of notes) {
@@ -889,6 +909,13 @@ export function buildPlaybackAttacks(
       (tail.bar.occurrenceIndex === note.bar.occurrenceIndex ||
         (tail.bar.occurrenceIndex + 1 === note.bar.occurrenceIndex &&
           tail.bar.number + 1 === note.bar.number));
+    if (note.technique === "mute") {
+      for (const { root } of last.values())
+        root.gateTicks = Math.min(root.gateTicks, note.startTick - root.startTick);
+      last.clear();
+      output.push(note);
+      continue;
+    }
     if (
       previous &&
       tail?.tieToNext &&
@@ -905,7 +932,17 @@ export function buildPlaybackAttacks(
           previous.root.gateTicks,
           note.startTick - previous.root.startTick,
         );
-      const root = { ...note };
+      const root: Note = { ...note };
+      if (isLinkedTechnique(root.technique)) {
+        if (previous && adjacent && tail.startTick + tail.durationTicks === note.startTick) {
+          root.fromMidi = tail.midi;
+          root.delaySeconds = 0;
+          previous.root.gateTicks = note.startTick - previous.root.startTick;
+        } else {
+          // Starting a selected passage here requires a fresh pluck.
+          delete root.technique;
+        }
+      }
       output.push(root);
       last.set(note.stringIndex, { root, tail: note });
     }

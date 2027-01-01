@@ -31,23 +31,44 @@ test("缺失的和弦和空小节不能消失或套用默认和弦", () => {
   assert.throws(() => generate(folk, "AM7"), /指定可弹/);
 });
 
-test("三个拍号的预设保持节奏训练的起音、弦序、扫向和延音，切音明确拒绝", () => {
+test("三个拍号的预设保留起音、弦序、扫向、延音和节奏训练的切音与重音", () => {
   for (const meter of ["4/4", "3/4", "6/8"] as const) {
     for (const pattern of rhythmPresets(meter)) {
-      if (pattern.steps.some(s => s.action === "mute")) {
-        assert.throws(() => generate(pattern, "C"), /切音/);
-        continue;
-      }
-      const result = generate(pattern, "C");
-      const expected = patternMusic(pattern, CHORDS[0], empty.bpm).music;
-      const played = (a: Arrangement) => attacks(a, 2).map(n =>
+      const result = arrangementSchema.parse(generate(pattern, "C"));
+      const { music: expected, muted, accents } = patternMusic(pattern, CHORDS[0], empty.bpm);
+      const played = (a: Arrangement) => attacks(a, 2).filter(n => n.technique !== "mute").map(n =>
         [n.startTick, n.stringIndex, n.fret, n.midi, n.delaySeconds, n.durationTicks, n.gateTicks]);
       assert.equal(result.meter, meter);
       assert.equal(result.pattern, expected.pattern);
       assert.equal(buildPlayback(result).totalTicks, barTicks(meter));
       assert.deepEqual(played(result), played(expected));
+      const all = attacks(result, 2);
+      assert.deepEqual(all.filter(n => n.technique === "mute").map(n => n.startTick), muted);
+      assert.ok(all.every(n => !!n.accent === accents.includes(n.startTick)));
     }
   }
+});
+
+test("小节中换和弦及段落反复不重复切音，切音不绑定指型，音色沿用原谱", () => {
+  const result = appendAccompaniment({ ...empty, tone: "nylon" }, {
+    ...options, bars: [["C", "F"]], pattern: mute,
+  });
+  assert.equal(result.tone, "nylon");
+  const notes = attacks(result, 4);
+  const mutes = notes.filter(n => n.technique === "mute");
+  assert.deepEqual(mutes.map(n => n.startTick), [24, 72, 120, 168]);
+  assert.ok(mutes.every(n => !n.marker && !n.tieToNext && n.accent && !n.fret));
+  for (const { startTick } of mutes) {
+    assert.ok(notes.every(n => n.startTick >= startTick || n.startTick + n.gateTicks <= startTick));
+  }
+});
+
+test("只有切音的自编节奏也能写入，无重音的格不会自动加重", () => {
+  const pattern = blankPattern("4/4", 24);
+  pattern.steps[0] = { action: "mute" };
+  pattern.steps[2] = { action: "mute", accent: true };
+  assert.deepEqual(attacks(generate(pattern, "C")).map(n => [n.startTick, n.technique, !!n.accent]),
+    [[0, "mute", false], [48, "mute", true]]);
 });
 
 test("小节内换和弦不重启节奏，空挥仍为空挥，旧按法止音，扫向与变调夹生效", () => {
@@ -94,7 +115,6 @@ test("不能等分、换和弦后只空挥或延续时给出明确原因，相�
   const onlyFirst = blankPattern("4/4");
   onlyFirst.steps[0] = { action: "bass" };
   assert.throws(() => generate(onlyFirst, "C F |"), /只遇到空挥/);
-  assert.throws(() => generate(mute, "C F |"), /切音/);
 });
 
 test("追加保留原段落、模式、歌词与原速，新增段落可重复播放且所有标识唯一", () => {

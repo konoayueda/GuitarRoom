@@ -8,6 +8,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { Music2 } from "lucide-react";
+import { isLinkedTechnique, techniqueLegend, techniqueMarks, techniqueNames, toneNames } from "@/lib/guitar-expression";
 import {
   barTicks,
   barGridPoints,
@@ -114,6 +115,15 @@ export type ScoreEditing = {
     tick: number,
   ) => void;
 };
+export type PrintSystem = {
+  sectionIndex: number;
+  firstBar: number;
+  lastBar: number;
+  width: number;
+  height: number;
+  content: ReactNode;
+};
+
 export default function ArrangementPreview({
   arrangement: sourceArrangement,
   title,
@@ -123,6 +133,7 @@ export default function ArrangementPreview({
   practice,
   editing,
   lyricFontSize: displayLyricFontSize,
+  printLayout,
 }: {
   arrangement: Arrangement;
   title: string;
@@ -140,6 +151,12 @@ export default function ArrangementPreview({
   };
   editing?: ScoreEditing;
   lyricFontSize?: number;
+  printLayout?: {
+    width: number;
+    sectionId?: string;
+    vocals: boolean;
+    render: (systems: PrintSystem[]) => ReactNode;
+  };
 }) {
   const lyricFontSize = resolveLyricFontSize(
     displayLyricFontSize ?? sourceArrangement.lyricFontSize,
@@ -155,7 +172,7 @@ export default function ArrangementPreview({
   const root = useRef<HTMLDivElement>(null);
   const clickingCell = useRef(false);
   const [measuredWidth, setAvailableWidth] = useState(0);
-  const availableWidth = measuredWidth || 960;
+  const availableWidth = printLayout?.width ?? (measuredWidth || 960);
   const initialBar = useRef(practice?.from);
   useEffect(() => {
     const host = root.current;
@@ -189,7 +206,7 @@ export default function ArrangementPreview({
   const written = writtenNotes(arrangement);
   const vocals = writtenVocalNotes(arrangement);
   const lines = lyricLineCount(arrangement);
-  const showVocal = !!editing || vocals.length > 0;
+  const showVocal = !!editing || (vocals.length > 0 && printLayout?.vocals !== false);
   const incoming = new Map<string, string>();
   const outgoing = new Map<string, string>();
   for (const n of written) {
@@ -299,7 +316,10 @@ export default function ArrangementPreview({
       ]);
     }
   }
-  return (
+  // Print the same SVGs as the reader. Pagination uses their exact view boxes
+  // before rendering, independent of window size or browser print scaling.
+  const printSystems: PrintSystem[] = [];
+  const preview = (
     <div
       className={"tab-preview " + (editing ? "editable-score" : "")}
       ref={root}
@@ -313,9 +333,7 @@ export default function ArrangementPreview({
         <div className="tab-preview-meta">
           <span>{arrangement.meter}</span>
           <span>♩ = {arrangement.bpm || "—"}</span>
-          <span>
-            {arrangement.pattern === "strum" ? "整组和弦" : "分解和弦"}
-          </span>
+          <span>{toneNames[arrangement.tone ?? "steel"]}</span>
           <span>Capo {capo}</span>
           {showVocal && <span>唱音 1 = {arrangement.vocalKey ?? "C"}</span>}
         </div>
@@ -334,6 +352,7 @@ export default function ArrangementPreview({
         </div>
       ) : (
         arrangement.sections.map((section, si) => {
+          if (printLayout?.sectionId && printLayout.sectionId !== section.id) return null;
           const minimumWidth = sectionWidths.get(section.id)!;
           const usableWidth = Math.max(
             0,
@@ -348,9 +367,8 @@ export default function ArrangementPreview({
             layoutBar(bar, measureWidth, limit, arrangement, editing),
           );
           // A common harmony band keeps neighboring staves level, including dense changes.
-          const chordSpace =
-            Math.max(1, ...layouts.map((layout) => layout.chordRows)) * 104 -
-            20;
+          const chordSpace = Math.max(0,
+            Math.max(...layouts.map((layout) => layout.chordRows)) * 104 - 20);
           const systems = Array.from(
             { length: Math.ceil(section.bars.length / columns) },
             (_, row) => section.bars.slice(row * columns, (row + 1) * columns),
@@ -421,8 +439,10 @@ export default function ArrangementPreview({
                         ),
                       ),
                   );
-                  const lyricsHeight =
-                    10 + rowHeights.reduce((sum, h) => sum + h, 0);
+                  const showLyrics = editing || system.some(bar =>
+                    bar.lyrics?.length || lyricExtensions.has(bar.id));
+                  const lyricsHeight = showLyrics
+                    ? 10 + rowHeights.reduce((sum, h) => sum + h, 0) : 0;
                   const measuresWidth = measureWidth * system.length;
                   const systemWidth = SCORE_STAFF_START_WIDTH + measuresWidth;
                   const lyricBounds = system.map((bar, i) => {
@@ -471,13 +491,20 @@ export default function ArrangementPreview({
                     ),
                   );
                   const drawingWidth = systemWidth + leftPadding + rightPadding;
+                  const firstSystem = (si === 0 || !!printLayout?.sectionId) && systemIndex === 0;
+                  // The first TAB bracket extends 82 units below the staff
+                  // without a vocal lane. Keep it inside standalone SVGs.
+                  const drawingHeight = chordSpace + Math.max(
+                    lyricsTop + lyricsHeight + 8,
+                    firstSystem && !showVocal ? staffBottom + 84 : 0,
+                  );
                   // Fit a normal single bar on a phone. Dense bars can still
                   // scroll locally, and editing retains full-size hit targets.
                   const scale = practice && columns === 1
                     ? Math.max(0.65, Math.min(1, availableWidth / drawingWidth))
                     : 1;
                   const systemIds = new Set(system.map((bar) => bar.id));
-                  return (
+                  const content = (
                     <div className="tab-score-system" key={system[0].id}>
                       <div className="tab-system-scroll">
                         <div
@@ -526,7 +553,7 @@ export default function ArrangementPreview({
                         <svg
                           className="tab-system-svg"
                           width={drawingWidth * scale}
-                          viewBox={`${-leftPadding} 0 ${drawingWidth} ${chordSpace + lyricsTop + lyricsHeight + 8}`}
+                          viewBox={`${-leftPadding} 0 ${drawingWidth} ${drawingHeight}`}
                           role="group"
                           aria-label={`第 ${barNumbers.get(system[0].id)} 至 ${barNumbers.get(system.at(-1)!.id)} 小节连续谱行`}
                         >
@@ -545,7 +572,7 @@ export default function ArrangementPreview({
                               staffBottom={chordSpace + staffBottom}
                               vocalTop={chordSpace + vocalTop}
                               showVocal={showVocal}
-                              firstSystem={si === 0 && systemIndex === 0}
+                              firstSystem={firstSystem}
                             />
                           </g>
                           <g
@@ -1076,6 +1103,7 @@ export default function ArrangementPreview({
                                               .filter(
                                                 (n) =>
                                                   n.offsetTick === tick &&
+                                                  !isLinkedTechnique(n.technique) &&
                                                   !continuations.has(
                                                     event.id +
                                                       ":" +
@@ -1144,6 +1172,8 @@ export default function ArrangementPreview({
                                           <g
                                             key={ni}
                                             className="tab-note"
+                                            data-technique={note.technique}
+                                            data-accent={note.accent || undefined}
                                             data-string={6 - note.stringIndex}
                                             data-fret={note.fret}
                                             data-marker={note.marker}
@@ -1209,10 +1239,32 @@ export default function ArrangementPreview({
                                               }
                                               textAnchor="middle"
                                             >
-                                              {note.marker === "cross"
+                                              {note.technique === "mute"
+                                                ? "切"
+                                                : note.marker === "cross"
                                                 ? "×"
                                                 : note.fret}
                                             </text>
+                                            {note.technique && note.technique !== "mute" && (
+                                              <text
+                                                className="expression-mark"
+                                                x={x(start + note.offsetTick) + step / 2}
+                                                y={54 + (5 - note.stringIndex) * rowGap - 7}
+                                                textAnchor="middle"
+                                                pointerEvents="none"
+                                              >{techniqueMarks[note.technique]}</text>
+                                            )}
+                                            {note.accent && notes.find(n =>
+                                              n.accent && n.offsetTick === note.offsetTick
+                                            ) === note && (
+                                              <path
+                                                className="expression-accent"
+                                                {...symbolHelp("重音", "这一拍有标记的音加重力度。", 35)}
+                                                transform={`translate(${x(start + note.offsetTick) + step / 2}, 31)`}
+                                                d="M-5 -3 L5 0 L-5 3" fill="none"
+                                                stroke="#984325" strokeWidth="1.8"
+                                              />
+                                            )}
                                             {note.tieToNext &&
                                               !(
                                                 outgoing.get(
@@ -1386,7 +1438,7 @@ export default function ArrangementPreview({
                                                         ":" +
                                                         stringIndex
                                                       }
-                                                      aria-label={`第 ${barNumber} 小节 ${beatLabel(start + tick, arrangement.meter)} ${6 - stringIndex} 弦${note ? ` ${note.fret} 品` : " 空位"}`}
+                                                      aria-label={`第 ${barNumber} 小节 ${beatLabel(start + tick, arrangement.meter)} ${6 - stringIndex} 弦${note ? ` ${note.technique === "mute" ? "" : note.fret + " 品"}${note.technique ? " " + techniqueNames[note.technique] : ""}${note.accent ? " 重音" : ""}` : " 空位"}`}
                                                       aria-disabled={
                                                         editing.locked
                                                       }
@@ -1589,7 +1641,7 @@ export default function ArrangementPreview({
                                       }
                                     />
                                   )}
-                                  <ScoreLyrics
+                                  {showLyrics && <ScoreLyrics
                                     bar={bar}
                                     barNumber={barNumber}
                                     points={points}
@@ -1666,7 +1718,7 @@ export default function ArrangementPreview({
                                           }
                                         : undefined
                                     }
-                                  />
+                                  />}
                                 </g>
                               );
                             })}
@@ -1846,6 +1898,16 @@ export default function ArrangementPreview({
                       )}
                     </div>
                   );
+                  if (!printLayout) return content;
+                  printSystems.push({
+                    sectionIndex: si,
+                    firstBar: barNumbers.get(system[0].id)!,
+                    lastBar: barNumbers.get(system.at(-1)!.id)!,
+                    width: drawingWidth,
+                    height: drawingHeight,
+                    content,
+                  });
+                  return null;
                 })}
                 {editing?.sectionEnd(section.id)}
               </div>
@@ -1855,6 +1917,7 @@ export default function ArrangementPreview({
       )}
       {!!arrangement.sections.length && (
         <footer className="tab-preview-legend">
+          {written.some(n => n.technique || n.accent) && <>{techniqueLegend}<br /></>}
           和弦图在上方 · 顶线为 1 弦 · × 随和弦 · 数字指定品位 · 单梁八分 /
           双梁十六分 · 括号 3 为三连音 · 长音横线表示继续保持
           <br />
@@ -1866,6 +1929,7 @@ export default function ArrangementPreview({
       <ScoreSymbolHelp root={root} revision={arrangement} />
     </div>
   );
+  return printLayout ? printLayout.render(printSystems) : preview;
 }
 
 function engravedNoteHelp(
