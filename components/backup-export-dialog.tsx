@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import type { ExportPreview, ExportScope } from "@/lib/backup-export";
+import { describePracticeBackup } from "@/lib/backup-practice";
 import { api, downloadBlob } from "./room-controls";
 import {
   Dialog,
@@ -88,7 +89,7 @@ export default function BackupExportDialog({
         <DialogHeader>
           <DialogTitle>{scoreId ? "导出这份曲谱" : "备份整个曲谱库"}</DialogTitle>
           <DialogDescription>
-            只打包本机已保存的内容，不含草稿和浏览器偏好。可在「恢复备份」中导入副本。
+            只打包已保存的内容，排除草稿、设备设置和音频。可在「恢复备份」中导入副本。
           </DialogDescription>
         </DialogHeader>
         {scoreId && (
@@ -116,6 +117,23 @@ export default function BackupExportDialog({
             ? "保留原谱、曲名、作者和已保存的编排。移除应用内笔记、批注、标签、收藏指型、命名练习段、练习记录和原文件名。分享前请检查原件及歌词中有无私人信息。"
             : "包含原谱、已保存的编排、命名练习段、练习笔记、批注、标签和阅读进度，以及全库收藏指型和指型备注。请妥善保管个人备份。"}
         </p>
+        {scope.kind !== "share" && (
+          <label className="flex cursor-pointer items-start gap-2 rounded-lg border p-3 text-sm">
+            <input
+              type="checkbox"
+              className="mt-1 accent-primary"
+              checked={!!scope.includePractice}
+              disabled={busy}
+              onChange={e => select({ ...scope, includePractice: e.currentTarget.checked })}
+            />
+            <span>
+              <strong className="block">包含当前浏览器的练习数据</strong>
+              <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">
+                {scoreId ? "本曲" : "所选曲谱"}的日常记录、专项训练与评分摘要，以及全部自编节奏型和每日目标。需要弦间 1.0.0 或更高版本恢复。
+              </span>
+            </span>
+          </label>
+        )}
         <div aria-live="polite" className="rounded-lg bg-secondary p-4 text-sm">
           {error ? (
             <p className="form-error" role="alert">{error}</p>
@@ -140,7 +158,12 @@ export default function BackupExportDialog({
                   </div>
                 ))}
               </dl>
-              {preview.counts.segments && (
+              {preview.snapshot.practice && (
+                <p className="mt-3 border-t pt-3 text-xs leading-relaxed">
+                  {describePracticeBackup(preview.snapshot.practice)}
+                </p>
+              )}
+              {!preview.snapshot.practice && preview.counts.segments && (
                 <p className="mt-3 text-xs">含练习段的备份请使用弦间 0.3.0 或更高版本恢复。</p>
               )}
               {preview.snapshot.scores.some((s) => s.pages.some((p) => p.demo !== undefined)) && (

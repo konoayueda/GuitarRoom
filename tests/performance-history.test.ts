@@ -81,7 +81,7 @@ test("同曲保留最近 50 次，清理当前曲不影响其他曲谱、训练�
   assert.equal(store.getItem("xianjian:rhythm:v1"), "patterns");
 });
 
-test("损坏条目单独过滤，未知字段剔除，非法成绩不覆盖历史", t => {
+test("只读时过滤损坏条目并报告，保存时保留完整原数据供用户清理", t => {
   const store = storage(t);
   assert.ok(savePerformance("piece", "旧记录", 80, result));
   const [valid] = readPerformances("piece");
@@ -92,12 +92,17 @@ test("损坏条目单独过滤，未知字段剔除，非法成绩不覆盖历�
   const raw = JSON.stringify([null, ...changes.map(change => ({ ...valid, ...change })),
     { ...valid, rows: result.rows, samples: [0.1] }]);
   store.setItem(key, raw);
-  assert.deepEqual(readPerformances("piece"), [valid]);
+  const warnings: string[] = [];
+  assert.deepEqual(readPerformances("piece", id => warnings.push(id)), [valid]);
+  assert.deepEqual(warnings, ["piece"]);
   assert.equal(savePerformance("piece", "坏成绩", 70, { ...result, total: 101 }), false);
+  assert.equal(savePerformance("piece", "新成绩", 90, result), false);
   assert.equal(store.getItem(key), raw);
-  assert.ok(savePerformance("piece", "新记录", 90, result));
+  store.setItem(key, JSON.stringify([valid]));
+  assert.ok(savePerformance("piece", "新成绩", 90, result, 9500));
   const saved = JSON.parse(store.getItem(key)!);
   assert.equal(saved.length, 2);
+  assert.equal(saved[0].ms, 9500);
   assert.deepEqual(saved[1], valid);
 });
 

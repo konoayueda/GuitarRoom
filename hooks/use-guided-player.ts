@@ -34,7 +34,7 @@ function indexChords(plan: PlaybackPlan) {
 // A drill is a temporary transport over the score. It never rewrites the A/B
 // range, the named segment or its saved settings.
 export function useGuidedPlayer({
-  value, capo, range, loop, active, stopPlayback, settings, locateBar, onStart, onRecord, analyzing, rightHand,
+  value, capo, range, loop, active, stopPlayback, settings, locateBar, onStart, onRecord, onPlayback, analyzing, rightHand,
 }: {
   value: Arrangement;
   capo: number;
@@ -46,6 +46,7 @@ export function useGuidedPlayer({
   locateBar: (id: string) => void;
   onStart: () => void;
   onRecord: (record: TrainingRecord) => void;
+  onPlayback: (stats: TrainingStats) => void;
   analyzing: boolean;
   rightHand: boolean;
 }) {
@@ -133,14 +134,14 @@ export function useGuidedPlayer({
     setExpanded(false);
     onStart();
     locateBar(playingPlan.bars[0].bar.id);
-    const run = training && {
+    const run = training ? {
       tempo: training.tempo,
       onFinish(stats: TrainingStats) {
         const record = makeRecord(training.info, training.tempo?.startBpm ?? sounding.bpm,
           !!training.tempo, stats);
         if (record) onRecord(record);
       },
-    };
+    } : { onFinish: onPlayback };
     void player.play(playingPlan, !!training || loop, run).catch(() =>
       toast.error("暂时无法启动试听，请检查浏览器声音设置。"),
     );

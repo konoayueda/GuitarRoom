@@ -1,6 +1,7 @@
 import JSZip from "jszip";
 import {
   BACKUP_MANIFEST,
+  BACKUP_PRACTICE,
   BACKUP_MAX_BYTES,
   FILE_MAX_BYTES,
   MANIFEST_MAX_BYTES,
@@ -11,13 +12,15 @@ import {
   parseBackup,
   type BackupFingering,
 } from "./backup";
+import { collectPracticeBackup, type PracticeBackup } from "./backup-practice";
 import { DEMOS, normalizeScore, type Score, type ScoreLibrary } from "./models";
 
 export type ExportScope =
-  | { kind: "library" }
-  | { kind: "personal" | "share"; id: string };
+  | { kind: "library"; includePractice?: boolean }
+  | { kind: "personal"; id: string; includePractice?: boolean }
+  | { kind: "share"; id: string };
 
-type Snapshot = { scores: Score[]; fingerings: BackupFingering[] };
+type Snapshot = { scores: Score[]; fingerings: BackupFingering[]; practice?: PracticeBackup };
 
 // Both the preview and the final check must query the local service. The
 // library shown in this tab can be older than edits made in another tab.
@@ -40,16 +43,20 @@ export async function readExportSnapshot(
   ].filter((s) => scope.kind === "library" || s.id === scope.id);
   if (scope.kind !== "library" && !scores.length)
     throw new Error("这份曲谱已从本机曲谱库删除，无法导出。");
-  if (!scores.length && !fingerings.length)
-    throw new Error("曲谱库和收藏指型都是空的，暂时没有可备份的内容。");
+  if (!scores.length && !fingerings.length && !(scope.kind === "library" && scope.includePractice))
+    throw new Error("曲谱库和收藏指型都是空的。勾选练习数据可单独备份自编节奏型和每日目标。");
   if (scores.length > MAX_BACKUP_SCORES)
     throw new Error("每包最多 100 份曲谱，请从阅读器分别导出单谱。");
   if (fingerings.length > MAX_BACKUP_FINGERINGS)
     throw new Error("收藏指型超过 1000 个，无法生成可恢复的个人备份。");
+  const sorted = scores.map(normalizeScore).sort((a, b) => a.id.localeCompare(b.id));
   return {
-    scores: scores.map(normalizeScore).sort((a, b) => a.id.localeCompare(b.id)),
+    scores: sorted,
     fingerings: backupFingeringSchema.array().parse(fingerings)
       .sort((a, b) => a.id.localeCompare(b.id)),
+    ...(scope.kind !== "share" && scope.includePractice && {
+      practice: collectPracticeBackup(sorted),
+    }),
   };
 }
 
@@ -129,9 +136,12 @@ export async function prepareExport(
   if (files.length > MAX_BACKUP_FILES)
     throw new Error("原件超过 1000 个，请从阅读器分别导出单谱。");
   const segments = scores.reduce((n, s) => n + (s.practiceSegments?.length ?? 0), 0);
+  const practice = snapshot.practice && new TextEncoder().encode(JSON.stringify(snapshot.practice));
+  if (practice && practice.length > MANIFEST_MAX_BYTES)
+    throw new Error("练习数据超过 8 MiB，请从阅读器分别导出单谱。");
   const manifest = new TextEncoder().encode(JSON.stringify({
     format: "xianjian-backup",
-    version: segments ? 3 : 2,
+    version: practice ? 4 : segments ? 3 : 2,
     exportedAt: new Date().toISOString(),
     scores,
     fingerings: snapshot.fingerings,
@@ -143,6 +153,7 @@ export async function prepareExport(
     snapshot,
     files,
     manifest,
+    practice,
     title: scope.kind === "library" ? "曲谱库" : scores[0].title,
     counts: {
       scores: scores.length,
@@ -165,10 +176,13 @@ export async function buildVerifiedExport(
 ) {
   const zip = new JSZip();
   zip.file(BACKUP_MANIFEST, preview.manifest);
+  if (preview.scope.kind !== "share" && preview.practice)
+    zip.file(BACKUP_PRACTICE, preview.practice);
   zip.file("阅读说明.txt", preview.scope.kind === "share"
-    ? "在弦间曲谱库选择「恢复备份」即可导入这份分享谱。含原谱及已保存的编排，不含应用内批注、练习笔记、命名练习段和收藏指型。"
-    : "在弦间曲谱库选择「恢复备份」。曲谱会恢复为副本，已有相同指型保留原内容。个人备份包含所选曲谱的原谱、批注、笔记、命名练习段、已保存编排及全库收藏指型和备注。请妥善保管。");
-  let size = preview.manifest.length;
+    ? "在弦间曲谱库选择「恢复备份」即可导入这份分享谱。含原谱及已保存的编排，不含应用内批注、练习笔记、命名练习段、收藏指型和浏览器练习数据。"
+    : "在弦间曲谱库选择「恢复备份」。曲谱会恢复为副本，已有相同指型保留原内容。个人备份包含所选曲谱的原谱、批注、笔记、命名练习段、已保存编排及全库收藏指型和备注。请妥善保管。" +
+      (preview.practice ? "本包还包含练习记录、评分摘要、自编节奏型和每日目标。请使用弦间 1.0.0 或更高版本恢复。" : ""));
+  let size = preview.manifest.length + (preview.practice?.length ?? 0);
   const tooLarge = "备份超过 200 MiB，请从阅读器分别导出单谱。";
   for (const file of preview.files) {
     const bytes = await readOriginal(file.id);
@@ -185,6 +199,6 @@ export async function buildVerifiedExport(
   // fingering records after the expensive ZIP generation and restore check.
   const latest = await readExportSnapshot(preview.scope, read);
   if (JSON.stringify(latest) !== JSON.stringify(preview.snapshot))
-    throw new Error("曲谱或指型在导出期间有变化。本次未下载，请重新核对后再导出。");
+    throw new Error("曲谱、指型或练习数据在导出期间有变化。本次未下载，请重新核对后再导出。");
   return bytes;
 }

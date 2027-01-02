@@ -1,6 +1,7 @@
 import JSZip from "jszip";
 import { z } from "zod";
 import { arrangementSchema } from "./arrangement";
+import { practiceBackupSchema, type PracticeBackup } from "./backup-practice";
 import { DEMOS, normalizeScore, practiceSegmentsSchema, type Score } from "./models";
 
 export const BACKUP_MAX_BYTES = 200 * 1024 * 1024;
@@ -10,6 +11,7 @@ export const MAX_BACKUP_SCORES = 100;
 export const MAX_BACKUP_FILES = 1000;
 export const MAX_BACKUP_FINGERINGS = 1000;
 export const BACKUP_MANIFEST = "曲谱与笔记.json";
+export const BACKUP_PRACTICE = "练习数据.json";
 const token = z.string().min(1).max(100);
 const safeToken = token.regex(/^[a-zA-Z0-9_-]+$/);
 const supportedType = z.enum([
@@ -82,7 +84,7 @@ export type BackupFingering = z.infer<typeof backupFingeringSchema>;
 const manifestSchema = z
   .object({
     format: z.literal("xianjian-backup"),
-    version: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+    version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]),
     exportedAt: z.string().datetime(),
     scores: z.array(score).max(MAX_BACKUP_SCORES),
     fingerings: z.array(backupFingeringSchema).max(MAX_BACKUP_FINGERINGS).optional(),
@@ -92,6 +94,7 @@ export type BackupManifest = z.infer<typeof manifestSchema>;
 export type ParsedBackup = {
   manifest: BackupManifest;
   files: Map<string, { bytes: Uint8Array; type: string }>;
+  practice?: PracticeBackup;
 };
 export class BackupError extends Error {}
 function invalid(message: string): never {
@@ -180,12 +183,12 @@ export function inspectBackupZip(bytes: Uint8Array) {
     if (!validPath(path, directory) || entries.has(path))
       invalid("备份包含不安全或重复的文件路径。");
     if (directory && length !== 0) invalid("备份文件夹数据无效。");
-    if (
-      length > (path === BACKUP_MANIFEST ? MANIFEST_MAX_BYTES : FILE_MAX_BYTES)
-    )
-      invalid(path === BACKUP_MANIFEST
-        ? "曲谱与笔记清单超过 8 MiB，请分批导出。"
-        : "备份中的单个文件超过 20 MiB。");
+    if (path === BACKUP_PRACTICE && length > MANIFEST_MAX_BYTES)
+      invalid("练习数据超过 8 MiB，请分批导出。");
+    if (path === BACKUP_MANIFEST && length > MANIFEST_MAX_BYTES)
+      invalid("曲谱与笔记清单超过 8 MiB，请分批导出。");
+    if (length > FILE_MAX_BYTES)
+      invalid("备份中的单个文件超过 20 MiB。");
     total += length;
     if (
       total > BACKUP_MAX_BYTES ||
@@ -318,8 +321,25 @@ export async function parseBackup(bytes: Uint8Array): Promise<ParsedBackup> {
     scoreIds = new Set<string>();
   let restoredBytes = 0,
     restoredFiles = 0;
-  if (!manifest.scores.length && !manifest.fingerings?.length)
+  if (!manifest.scores.length && !manifest.fingerings?.length && manifest.version !== 4)
     invalid("这份备份没有可恢复的曲谱或指型。");
+  const practiceEntry = entries.get(BACKUP_PRACTICE);
+  if ((manifest.version === 4) !== !!practiceEntry)
+    invalid("备份版本与练习数据不匹配，请选择完整的个人备份。");
+  let practice: PracticeBackup | undefined;
+  if (practiceEntry) {
+    try {
+      const raw = await readZipEntry(zip, BACKUP_PRACTICE, practiceEntry);
+      practice = practiceBackupSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw)));
+    } catch {
+      invalid("练习数据损坏、格式无效或超出限制。");
+    }
+    // planBackupRestore returns copies in manifest order. Require the same
+    // order and membership here, even for scores without practice records.
+    if (practice.scores.length !== manifest.scores.length ||
+      practice.scores.some((row, i) => row.scoreId !== manifest.scores[i].id))
+      invalid("练习数据与备份曲谱不匹配。");
+  }
   for (const score of manifest.scores) {
     if (scoreIds.has(score.id)) invalid("备份存在重复的曲谱标识。");
     scoreIds.add(score.id);
@@ -350,6 +370,7 @@ export async function parseBackup(bytes: Uint8Array): Promise<ParsedBackup> {
         const path = score.backupFiles[identity];
         if (
           !path ||
+          path === BACKUP_PRACTICE ||
           !validPath(path) ||
           !entries.has(path) ||
           entries.get(path)!.directory ||
@@ -412,10 +433,10 @@ export async function parseBackup(bytes: Uint8Array): Promise<ParsedBackup> {
     files.set(path, { bytes: content, type });
   }
   for (const [path, info] of entries) {
-    if (!info.directory && path !== BACKUP_MANIFEST && !files.has(path))
+    if (!info.directory && path !== BACKUP_MANIFEST && path !== BACKUP_PRACTICE && !files.has(path))
       await readZipEntry(zip, path, info, false);
   }
-  return { manifest, files };
+  return { manifest, files, practice };
 }
 export function restoredFingering(source: BackupFingering) {
   return {

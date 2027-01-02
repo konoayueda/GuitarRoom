@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 import {
   ArrowRight, AudioLines, BookOpen, FileText, Guitar, HardDrive,
-  Heart, History, Music2, NotebookPen, Trash2,
+  Heart, History, Music2, NotebookPen, Trash2, ChartNoAxesColumn, BookOpenText,
 } from "lucide-react";
 import {
   Sidebar,
@@ -33,7 +33,9 @@ export function LibraryNav({
     { id: "library", label: "我的曲谱", icon: BookOpen, count: scores.length },
     { id: "favorites", label: "我的收藏", icon: Heart,
       count: scores.filter((s) => s.favorite).length },
+    { id: "practice", label: "练习中心", icon: ChartNoAxesColumn },
     { id: "lab", label: "和弦实验室", icon: Guitar },
+    { id: "guide", label: "使用指南", icon: BookOpenText },
   ];
   return (
     <Sidebar className="room-sidebar">
@@ -84,7 +86,7 @@ function featuredScore(scores: Score[], loading: boolean) {
   return practice ?? { score: latest, position: undefined };
 }
 
-function GuitarRosette() {
+export function GuitarRosette() {
   return (
     <svg className="library-rosette" viewBox="0 0 512 240" fill="none" aria-hidden>
       <g transform="rotate(-11 340 124)">

@@ -45,6 +45,8 @@ export async function POST(req: Request) {
       if (error instanceof BackupError) throw new ApiError(400, error.message);
       throw error;
     }
+    if (parsed.practice)
+      throw new ApiError(400, "请在弦间 1.0.0 或更新版本的曲谱库中恢复含练习数据的备份。");
     return noCache(await restoreBackup(user, parsed));
   }, req);
 }

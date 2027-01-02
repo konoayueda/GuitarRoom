@@ -164,24 +164,33 @@ export function ScoringRules() {
 }
 
 export function PerformanceHistory({ scoreId }: { scoreId: string }) {
-  const [entries, setEntries] = useState(() => {
-    try { return readPerformances(scoreId); } catch { return null; }
+  const [{ entries, issue }, setHistory] = useState(() => {
+    let damaged = false;
+    try {
+      const entries = readPerformances(scoreId, () => { damaged = true; });
+      return { entries, issue: damaged ? "damaged" : "" };
+    } catch (error) {
+      return { entries: [], issue: error instanceof DOMException ? "blocked" : "damaged" };
+    }
   });
   const [error, setError] = useState(false);
-  if (!entries) return <p className="listen-alert">评分记录暂时无法读取，请检查浏览器存储权限。</p>;
+  if (issue === "blocked") return <p className="listen-alert">评分记录暂时无法读取，请检查浏览器存储权限。</p>;
   return <section className="take-history" aria-label="本曲评分记录">
-    <p className="listen-muted">当前浏览器每曲保留最近 50 次评分摘要。逐音明细只供当次查看，评分记录不进入分享或备份。</p>
-    {!entries.length && <p className="listen-empty">本曲还没有评分。完成一遍演奏后，可在这里回顾成绩。</p>}
+    <p className="listen-muted">当前浏览器每曲保留最近 50 次评分摘要。逐音明细只供当次查看，个人备份可勾选保存评分摘要，分享时始终排除。</p>
+    {issue && <p className="listen-alert" role="alert">本曲评分记录格式异常，仅显示可读取的成绩。为保护原数据，已暂停写入。可先在练习中心导出 CSV，清空本曲评分后再记录。</p>}
+    {!issue && !entries.length && <p className="listen-empty">本曲还没有评分。完成一遍演奏后，可在这里回顾成绩。</p>}
     {entries.map((r, i) => <article key={i}>
       <b>{r.total}</b>
       <div><strong>{r.label} · {r.bpm} BPM</strong>
-        <small>{new Date(r.at).toLocaleString("zh-CN", {month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})}</small></div>
+        <small>{new Date(r.at).toLocaleString("zh-CN", {month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})}
+          {r.ms && " · " + durationLabel(r.ms)}</small></div>
       <div>节奏 {r.rhythm}{r.pitch !== null && " · 音高 " + r.pitch}
         <small>准拍 {r.onTime}/{r.expected} · 漏 {r.missed} · 多 {r.extra}</small></div>
     </article>)}
-    {entries.length > 0 && <button type="button" className="listen-more" onClick={() => {
-      if (!window.confirm("清空本曲在当前浏览器中的所有演奏评分？此操作无法撤销。")) return;
-      if (clearPerformances(scoreId)) setEntries([]);
+    {(issue || entries.length > 0) && <button type="button" className="listen-more" onClick={() => {
+      if (!window.confirm("清空本曲在当前浏览器中的所有演奏评分和对应练习时长？此操作无法撤销。")) return;
+      setError(false);
+      if (clearPerformances(scoreId)) setHistory({ entries: [], issue: "" });
       else setError(true);
     }}><Trash2 size={15}/>清空本曲评分</button>}
     {error && <p className="listen-alert">清空失败，请检查浏览器存储权限。</p>}

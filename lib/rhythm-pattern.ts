@@ -187,8 +187,13 @@ export function patternMusic(pattern: RhythmPattern, chord: Chord, bpm: number) 
 
 export const RHYTHM_STORAGE_KEY = "xianjian:rhythm:v1";
 type PatternStore = Pick<Storage, "getItem" | "setItem">;
-const limit = 100;
-const nameKey = (p: RhythmPattern) => p.meter + ":" + p.name.toLowerCase();
+export const PATTERN_LIMIT = 100;
+export const patternNameKey = (p: RhythmPattern) => p.meter + ":" + p.name.toLowerCase();
+export const customPatternsSchema = z.array(patternSchema).max(PATTERN_LIMIT).refine(list =>
+  list.every(p => p.id.startsWith("user:") && p.id.length > 5) &&
+  new Set(list.map(p => p.id)).size === list.length &&
+  new Set(list.map(patternNameKey)).size === list.length,
+);
 
 export function readPatterns(storage: Pick<Storage, "getItem">): RhythmPattern[] {
   let raw;
@@ -197,11 +202,7 @@ export function readPatterns(storage: Pick<Storage, "getItem">): RhythmPattern[]
   if (raw === null) return [];
   try {
     if (raw.length > 256000) throw new Error();
-    const list = z.array(patternSchema).max(limit).parse(JSON.parse(raw));
-    if (list.some(p => !p.id.startsWith("user:") || p.id.length <= 5) ||
-      new Set(list.map(p => p.id)).size !== list.length ||
-      new Set(list.map(nameKey)).size !== list.length) throw new Error();
-    return list;
+    return customPatternsSchema.parse(JSON.parse(raw));
   } catch {
     throw new Error("本地节奏型数据异常，已停止写入以保留原数据。");
   }
@@ -218,8 +219,8 @@ export function savePattern(storage: PatternStore, pattern: RhythmPattern, repla
   const list = readPatterns(storage);
   const index = list.findIndex(p => p.id === replaceId);
   if (replaceId !== undefined && index < 0) throw new Error("原节奏型已不存在，请另存。");
-  if (index < 0 && list.length >= limit) throw new Error("本机最多保存 100 个节奏型。");
-  if (list.some((p, i) => i !== index && nameKey(p) === nameKey(parsed.data)))
+  if (index < 0 && list.length >= PATTERN_LIMIT) throw new Error("本机最多保存 100 个节奏型。");
+  if (list.some((p, i) => i !== index && patternNameKey(p) === patternNameKey(parsed.data)))
     throw new Error("这个拍号下已有同名节奏型，请换个名称。");
   const saved = { ...parsed.data, id: replaceId ?? "user:" + crypto.randomUUID() };
   if (index >= 0) list[index] = saved;

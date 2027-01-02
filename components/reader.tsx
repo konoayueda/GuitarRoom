@@ -76,11 +76,13 @@ type Patch = (id: string, patch: ScorePatch) => Promise<Score>;
 export default function Reader({
   score,
   visible,
+  suspended = false,
   resume = false,
   onSaveSegments,
   notes,
   onPatch,
   onBack,
+  backLabel = "返回曲谱库",
   onLab,
   onExport,
   onDelete,
@@ -91,11 +93,13 @@ export default function Reader({
 }: {
   score: Score;
   visible: boolean;
-  resume?: boolean | PracticeSegment;
+  suspended?: boolean;
+  resume?: boolean | PracticeSegment | "guided";
   onSaveSegments: SaveSegments;
   notes: NoteEditor;
   onPatch: Patch;
   onBack: () => void;
+  backLabel?: string;
   onLab: () => void;
   onExport: (s: Score) => void;
   onDelete: () => void;
@@ -113,9 +117,9 @@ export default function Reader({
   const metronome = useMetronome();
   const [previous] = useState(() => typeof resume === "object"
     ? segmentPosition(score, resume)
-    : resume ? readPracticePosition(score) : undefined);
+    : resume === true ? readPracticePosition(score) : undefined);
   const [performanceResume, setPerformanceResume] = useState(previous);
-  const [mode, setMode] = useState<string>(previous?.mode ?? "score");
+  const [mode, setMode] = useState<string>(previous?.mode ?? (resume === "guided" ? "read" : "score"));
   const [panel, setPanel] = useState(() => {
     try {
       const saved = localStorage.getItem("xianjian:practice-panel");
@@ -545,8 +549,8 @@ export default function Reader({
         <button
           className="icon-button"
           onClick={onBack}
-          aria-label="返回曲谱库"
-          title="返回曲谱库"
+          aria-label={backLabel}
+          title={backLabel}
         >
           <ArrowLeft size={20} />
         </button>
@@ -926,7 +930,7 @@ export default function Reader({
             resume={previous}
             onRecognize={openRecognition}
             draft={arrangementDraft}
-            active={visible && mode === "read"}
+            active={visible && !suspended && mode === "read"}
             stopPlayback={metronome.running || recognitionOpen}
             onEdit={() => setMode("arrange")}
             onPlay={() => {
@@ -943,7 +947,7 @@ export default function Reader({
             score={score}
             draft={arrangementDraft}
             onDraft={onArrangementDraft}
-            active={visible && mode === "arrange"}
+            active={visible && !suspended && mode === "arrange"}
             currentPageId={page.id}
             onPlay={() => {
               metronome.stop();

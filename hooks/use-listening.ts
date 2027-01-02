@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { audioContext } from "@/lib/audio";
 import { openMicrophone, type MicFrame } from "@/lib/microphone";
 import { savePerformance } from "@/lib/performance-history";
-import { beginTake, type PerformancePiece, type TakeOptions, type TakePosition } from "@/lib/performance-take";
+import { beginTake, durationMs, type PerformancePiece, type TakeOptions, type TakePosition } from "@/lib/performance-take";
 import type { PerformanceResult, ScoreTarget } from "@/lib/performance-score";
 
 type Connection = "off" | "pending" | "live";
@@ -81,8 +81,8 @@ export function useListening() {
           stop();
           setResult(step.result);
           if (step.result.total !== null &&
-            !savePerformance(piece.scoreId, piece.label, piece.bpm, step.result)) {
-            setError("本次成绩未能写入浏览器，仍可查看本次明细。");
+            !savePerformance(piece.scoreId, piece.label, piece.bpm, step.result, Math.round(durationMs(piece)))) {
+            setError("本次成绩未保存，仍可查看明细。请检查评分记录和浏览器存储空间。");
           }
           return;
         }

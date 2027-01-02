@@ -23,6 +23,8 @@ import ScorePrint from "./score-print";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import LyricFontSizeControl from "./lyric-font-size-control";
 import { useGuidedPlayer } from "@/hooks/use-guided-player";
+import { recordPractice, useScrollTimer } from "@/hooks/use-practice-log";
+import { playbackLog } from "@/lib/practice-log";
 import ChordCoach from "./chord-coach";
 import RightHandGuide from "./right-hand-guide";
 import RhythmRoom from "./rhythm-room";
@@ -130,11 +132,15 @@ export default function ArrangementReader({
     if (!saveRecord(score.id, updated)) toast.warning("浏览器无法保存本次自评。");
     setLastRun(last => last?.id === record.id ? updated : last);
   }
+  const rangeName = range ? "第 " + (start + 1) + (start === end ? "" : "–" + (end + 1)) + " 小节" : "整曲";
   const guide = useGuidedPlayer({
     value, capo: score.capo, active, range, loop, stopPlayback,
     analyzing: trainingOpen, rightHand, onRecord: recordRun,
     settings: { part, rate, countIn },
     locateBar,
+    onPlayback(stats) {
+      recordPractice(score.id, playbackLog(rangeName, stats));
+    },
     onStart() {
       setLastRun(undefined);
       setScrolling(false);
@@ -200,27 +206,30 @@ export default function ArrangementReader({
   });
   useEffect(() => {
     if (!active) return;
-    const visibility = () => { if (document.hidden) stop(); };
+    const pause = () => { setScrolling(false); stop(); };
+    const visibility = () => { if (document.hidden) pause(); };
     const key = (event: KeyboardEvent) => {
       if (event.key === "Escape" && !event.defaultPrevented) escape();
     };
-    window.addEventListener("blur", stop);
-    window.addEventListener("pagehide", stop);
+    window.addEventListener("blur", pause);
+    window.addEventListener("pagehide", pause);
     window.addEventListener("keydown", key);
     document.addEventListener("visibilitychange", visibility);
     return () => {
-      window.removeEventListener("blur", stop);
-      window.removeEventListener("pagehide", stop);
+      window.removeEventListener("blur", pause);
+      window.removeEventListener("pagehide", pause);
       window.removeEventListener("keydown", key);
       document.removeEventListener("visibilitychange", visibility);
     };
   }, [active, stop]);
+  const timer = useScrollTimer(score.id, active && scrolling && !player.playing, "编排自动滚动");
   useEffect(() => {
     if (!active || !scrolling || player.playing || !area.current) return;
     const advance = createReadingScroll(area.current);
     let frame = 0,
       last = performance.now();
     const tick = (now: number) => {
+      timer.advance(now - last);
       if (advance(now - last)) {
         setScrolling(false);
         return;
@@ -230,7 +239,7 @@ export default function ArrangementReader({
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [active, scrolling, player.playing]);
+  }, [active, scrolling, player.playing, timer]);
   const lyricSize = bars.some(({bar}) => bar.lyrics?.length) && (
     <LyricFontSizeControl
       value={readingLyricFontSize ?? value.lyricFontSize}
@@ -335,7 +344,7 @@ export default function ArrangementReader({
       </div>}
       {trainingOpen && active && !invalid && <TrainingRoom
         scoreId={score.id} title={score.title} bpm={value.bpm} meter={value.meter}
-        scope={(range ? "第 " + (start + 1) + "–" + (end + 1) + " 小节" : "整曲") +
+        scope={rangeName +
           (current.part === "vocal" ? " · 当前仅播放唱音" : "")}
         pairs={guide.trainingPairs} initialKey={drill?.info.key} initialTempo={drill?.tempo}
         rate={rateRun} close={() => setTrainingOpen(false)}
@@ -346,8 +355,7 @@ export default function ArrangementReader({
         piece={listening === "score" ? {
           scoreId: score.id, capo: score.capo, plan: guide.assessment.plan,
           music: value, bpm: guide.assessment.bpm, countIn: current.countIn,
-          label: drill ? drill.info.from + " → " + drill.info.to + " · 换指专项" :
-            range ? "第 " + (start + 1) + (start === end ? "" : "–" + (end + 1)) + " 小节" : "整曲",
+          label: drill ? drill.info.from + " → " + drill.info.to + " · 换指专项" : rangeName,
         } : undefined}/>}
       {rhythm && active && <RhythmRoom scoreId={score.id} music={value} capo={score.capo}
         initialPattern={rhythm.pattern} initialChord={guide.panel.cue.current?.chord}

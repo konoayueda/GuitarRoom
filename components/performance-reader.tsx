@@ -25,6 +25,7 @@ import { Choice } from "./room-controls";
 import ScoreCanvas from "./score-canvas";
 import { pageUrl, type Score, type ScorePage } from "@/lib/models";
 import { rememberPractice, type PracticePosition } from "@/lib/practice-position";
+import { useScrollTimer } from "@/hooks/use-practice-log";
 import {
   matchingSegment, segmentProblem, spanLabel, type PageAnchor,
   type PracticeSegment, type PracticeSpan, type SaveSegments,
@@ -208,6 +209,7 @@ export default function PerformanceReader({
   );
   const [startPage, setStartPage] = useState(current);
   const [running, setRunning] = useState(false);
+  const scroll = useScrollTimer(score.id, running, activeLoop ? spanLabel(score, activeLoop) : "原谱自动滚动");
   useEffect(() => {
     if (running && score.pages[current] && !problem) {
       rememberPractice(score, {
@@ -296,14 +298,7 @@ export default function PerformanceReader({
     };
     save.current();
   }, [score.id, speed, zoom, delay]);
-  useEffect(() => {
-    const flush = () => save.current();
-    window.addEventListener("pagehide", flush);
-    return () => {
-      flush();
-      window.removeEventListener("pagehide", flush);
-    };
-  }, []);
+  useEffect(() => () => save.current(), []);
 
   useEffect(() => {
     let cancelled = false;
@@ -464,8 +459,9 @@ export default function PerformanceReader({
         pause(problem || "无法定位练习段，请重新选点。");
         return;
       }
+      const elapsed = now - last;
       const motion = advanceScroll(
-        preciseTop, now - last, speed, area.scrollHeight - area.clientHeight, range,
+        preciseTop, elapsed, speed, area.scrollHeight - area.clientHeight, range,
       );
       last = now;
       const next = motion.top;
@@ -492,6 +488,7 @@ export default function PerformanceReader({
           setMessage("自动滚动中 · 空格暂停");
           waiting = false;
         }
+        scroll.advance(elapsed);
         preciseTop = next;
         area.scrollTop = preciseTop;
         if (motion.done) {
@@ -503,7 +500,7 @@ export default function PerformanceReader({
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [running, speed, getPages, pause, topOf, activeLoop, papers, problem]);
+  }, [running, speed, getPages, pause, topOf, activeLoop, papers, problem, scroll]);
 
   useEffect(() => {
     let disposed = false,
@@ -528,17 +525,21 @@ export default function PerformanceReader({
         if (!disposed) setWake("未能保持常亮，请在设备设置中延长锁屏时间");
       }
     }
+    const away = () => {
+      save.current();
+      pause("已暂停 · 返回后从这里继续");
+    };
     const visibility = () => {
-      if (document.hidden) {
-        save.current();
-        pause("已暂停 · 返回后从这里继续");
-      } else if (!sentinel || sentinel.released) void requestWake();
+      if (document.hidden) away();
+      else if (!sentinel || sentinel.released) void requestWake();
     };
     void requestWake();
     document.addEventListener("visibilitychange", visibility);
+    window.addEventListener("pagehide", away);
     return () => {
       disposed = true;
       document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("pagehide", away);
       void sentinel?.release();
     };
   }, [pause]);

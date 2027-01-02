@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import {
   Download,
   FolderHeart,
@@ -40,18 +40,22 @@ import type { RecognitionDraft } from "@/lib/recognition";
 import type { Arrangement } from "@/lib/arrangement";
 import ChordLab from "./chord-lab";
 import { clearPractice } from "@/lib/practice-position";
+import { clearPracticeLog } from "@/lib/practice-log";
 import { clearJournal } from "@/lib/training-journal";
 import { clearPerformances } from "@/lib/performance-history";
 import ListeningRoom from "./listening-room";
 import type { PracticeSegment, SaveSegments } from "@/lib/practice-segments";
 import { LibraryNav, LibraryFeature, LibraryEntry } from "./score-library";
 import BackupExportDialog from "./backup-export-dialog";
+const PracticeCenter = lazy(() => import("./practice-center"));
+const StartGuide = lazy(() => import("./start-guide"));
+
 export default function GuitarRoom() {
   const [tuning, setTuning] = useState(false);
   const [scores, setScores] = useState<Score[]>(DEMOS),
     [view, setView] = useState("library"),
     [active, setActive] = useState<string | null>(null),
-    [resume, setResume] = useState<boolean | PracticeSegment>(false),
+    [resume, setResume] = useState<boolean | PracticeSegment | "guided">(false),
     [labFromReader, setLabFromReader] = useState(false),
     [libraryOrigin, setLibraryOrigin] = useState("library"),
     [layout, setLayout] = useState<"cards" | "list">("cards"),
@@ -71,10 +75,16 @@ export default function GuitarRoom() {
     [restoreError, setRestoreError] = useState("");
   const [restoreTarget, setRestoreTarget] = useState<{
     file: File;
+    name: string;
     scores: number;
     pages: number;
     fingerings: number;
     segments: number;
+    practice?: {
+      summary: string;
+      enabled: boolean;
+      restore: (scores: Score[]) => { message: string; warning: boolean };
+    };
   } | null>(null);
   const backupInput = useRef<HTMLInputElement>(null);
   const [arrangementDrafts, setArrangementDrafts] = useState<
@@ -247,6 +257,7 @@ export default function GuitarRoom() {
         confirmedDeletedIds.current.add(id);
         notes.remove(current);
         clearPractice(id);
+        clearPracticeLog(id);
         clearJournal(id);
         clearPerformances(id);
         ref.current = ref.current.filter((s) => s.id !== id);
@@ -290,8 +301,8 @@ export default function GuitarRoom() {
       });
     };
   }
-  function openScore(score: Score, resume: boolean | PracticeSegment = false) {
-    setLibraryOrigin(view === "favorites" ? "favorites" : "library");
+  function openScore(score: Score, resume: boolean | PracticeSegment | "guided" = false) {
+    setLibraryOrigin(["favorites", "practice", "guide"].includes(view) ? view : "library");
     setResume(resume);
     setActive(score.id);
     setView("reader");
@@ -400,14 +411,17 @@ export default function GuitarRoom() {
     setRestoreError("");
     const tid = toast.loading("正在检查备份，现有曲谱会保留…");
     try {
-      const { parseBackup, BACKUP_MAX_BYTES } = await import("@/lib/backup");
-      if (file.size > BACKUP_MAX_BYTES)
-        throw new Error("备份文件最多 200 MB，请选择网站导出的 ZIP。");
-      const { manifest } = await parseBackup(
-        new Uint8Array(await file.arrayBuffer()),
-      );
+      const { inspectPersonalBackup, describePracticeBackup, restorePracticeBackup } =
+        await import("@/lib/backup-browser");
+      const { manifest, file: libraryFile, practice } = await inspectPersonalBackup(file);
       setRestoreTarget({
-        file,
+        file: libraryFile,
+        name: file.name,
+        practice: practice && {
+          summary: describePracticeBackup(practice),
+          enabled: true,
+          restore: restored => restorePracticeBackup(practice, restored),
+        },
         scores: manifest.scores.length,
         pages: manifest.scores.reduce((n, s) => n + s.pages.length, 0),
         fingerings: manifest.fingerings?.length ?? 0,
@@ -422,6 +436,13 @@ export default function GuitarRoom() {
   }
   async function recoverBackup() {
     if (!restoreTarget || restoring) return;
+    if (!restoreTarget.scores && !restoreTarget.fingerings && restoreTarget.practice) {
+      const result = restoreTarget.practice.restore([]);
+      if (result.warning) toast.warning(result.message, { duration: 12000 });
+      else toast.success(result.message);
+      setRestoreTarget(null);
+      return;
+    }
     setRestoring(true);
     setRestoreError("");
     const tid = toast.loading("正在恢复原谱和编排，请保持页面打开…");
@@ -454,6 +475,17 @@ export default function GuitarRoom() {
             (result.skippedFingerings ? "；相同指型已保留原收藏" : ""),
           { id: tid },
         );
+        if (restoreTarget.practice?.enabled) {
+          // The library copies are already committed. Never invite a second
+          // library import when only this browser's storage is full.
+          try {
+            const { warning, message } = restoreTarget.practice.restore(restored);
+            if (warning) toast.warning(message, { duration: 12000 });
+            else toast.success(message);
+          } catch {
+            toast.warning("曲谱已恢复，浏览器未能完整写入练习数据。请保留原备份。", { duration: 12000 });
+          }
+        }
       });
     queue.current = task;
     try {
@@ -486,6 +518,7 @@ export default function GuitarRoom() {
           : b.lastOpened - a.lastOpened || b.createdAt - a.createdAt,
     );
   const reading = view === "reader" && !!selected;
+  const browserOnly = !!restoreTarget?.practice && !restoreTarget.scores && !restoreTarget.fingerings;
   const backupBusy = loading || exporting || checkingBackup || restoring;
   function navigateLibrary(destination: string) {
     setLabFromReader(false);
@@ -522,12 +555,14 @@ export default function GuitarRoom() {
           <Reader
             key={selected.id}
             visible={reading}
+            suspended={!!deleteTarget || exporting}
             score={selected}
             resume={resume}
             onSaveSegments={saveSegments(selected)}
             notes={notes.editor(selected)}
             onPatch={update}
             onBack={() => setView(libraryOrigin)}
+            backLabel={libraryOrigin === "guide" ? "返回使用指南" : libraryOrigin === "practice" ? "返回练习中心" : "返回曲谱库"}
             onLab={() => {
               setLabFromReader(true);
               setView("lab");
@@ -575,6 +610,22 @@ export default function GuitarRoom() {
               window.scrollTo(0, 0);
             } : undefined}
           />
+        ) : view === "practice" || view === "guide" ? (
+          <Suspense fallback={<div className="library-page" role="status">正在读取…</div>}>
+            {view === "practice" ? (
+              <PracticeCenter scores={scores} loading={loading}
+                onOpen={score => openScore(score, true)}
+                onGuide={() => navigateLibrary("guide")}
+                onBackup={() => backup()} busy={backupBusy} />
+            ) : (
+              <StartGuide scores={scores} loading={loading}
+                onDemo={score => openScore(score, "guided")}
+                onImport={() => setImporting(true)} onTune={() => setTuning(true)}
+                onPractice={() => navigateLibrary("practice")}
+                onBackup={() => backup()} onRecover={() => backupInput.current?.click()}
+                busy={backupBusy} />
+            )}
+          </Suspense>
         ) : (
           <div className="library-page">
             <header className="library-heading">
@@ -608,7 +659,6 @@ export default function GuitarRoom() {
                 导入曲谱
               </button>
             </header>
-            {tuning && <ListeningRoom close={() => setTuning(false)}/>}
             {!favorites && (
               <LibraryFeature scores={scores} loading={loading} onOpen={openScore} tuning={tuning} />
             )}
@@ -713,6 +763,7 @@ export default function GuitarRoom() {
           </div>
         )}
       </main>
+      {tuning && <ListeningRoom close={() => setTuning(false)}/>}
       {exportTarget && (
         <BackupExportDialog
           {...exportTarget}
@@ -738,20 +789,37 @@ export default function GuitarRoom() {
           if (!open && !restoring) setRestoreTarget(null);
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent className="restore-preview">
           <AlertDialogHeader>
-            <AlertDialogTitle>从备份恢复曲谱？</AlertDialogTitle>
+            <AlertDialogTitle>{browserOnly ? "恢复浏览器练习数据？" : "从备份恢复曲谱？"}</AlertDialogTitle>
             <AlertDialogDescription>
-              {restoreTarget?.file.name} 包含 {restoreTarget?.scores} 份曲谱、
+              {browserOnly ? restoreTarget?.name + " 只包含自编节奏型和每日目标。" : <>
+              {restoreTarget?.name} 包含 {restoreTarget?.scores} 份曲谱、
               {restoreTarget?.pages} 页原谱
               {restoreTarget?.segments ? "、" + restoreTarget.segments + " 个命名练习段" : ""}
               {restoreTarget?.fingerings
                 ? "，以及 " + restoreTarget.fingerings + " 个收藏指型"
                 : ""}
               。
-              恢复会新增曲谱副本，不覆盖或删除现有曲谱；已有相同指型的收藏会保留原内容。
+              恢复会新增曲谱副本，保留现有曲谱和相同指型的收藏。
+              </>}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {restoreTarget?.practice && (
+            <label className="restore-practice">
+              <input type="checkbox" disabled={restoring || browserOnly}
+                checked={restoreTarget.practice.enabled}
+                onChange={event => {
+                  const enabled = event.target.checked;
+                  setRestoreTarget(old => old?.practice
+                    ? { ...old, practice: { ...old.practice, enabled } } : old);
+                }} />
+              <span><strong>在此浏览器恢复练习数据</strong>
+                {restoreTarget.practice.summary}
+                <small>{!browserOnly && "记录会关联新副本。重复导入会重复统计。"}同名节奏型内容相同则跳过，不同则改名。保留已设置的每日目标。</small>
+              </span>
+            </label>
+          )}
           {restoreError && (
             <p className="form-error" role="alert">
               {restoreError}
@@ -793,7 +861,7 @@ export default function GuitarRoom() {
           <AlertDialogHeader>
             <AlertDialogTitle>删除「{deleteTarget?.title}」？</AlertDialogTitle>
             <AlertDialogDescription>
-              这份曲谱的原文件、批注、练习笔记和编排将一并删除，无法撤销。
+              将一并删除原文件、批注、练习笔记、编排及此浏览器内该曲的练习与评分记录，无法撤销。
               {deleteTarget && hasUnsavedDraft(deleteTarget.id)
                 ? "未保存的笔记、编排和识别草稿也会删除。"
                 : ""}

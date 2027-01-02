@@ -203,6 +203,18 @@ test("专项排程、游标、预备拍与退出统计共用音频时间，中�
   assert.equal(ended, 2);
   assert.equal(results.length, 2);
 
+  // Ordinary guided playback reports the actual passage once, with no
+  // preparatory bars or waiting for the final animation frame.
+  const guided: TrainingStats[] = [];
+  now = 700;
+  const finish = startArrangementAudio(drill, music, 0, false, () => {}, () => ended++,
+    "both", 2, undefined, { onFinish: stats => guided.push(stats) });
+  now += 9;
+  paint!();
+  finish();
+  assert.deepEqual(guided, [{ bpm: 96, completedBpm: 96, completedLoops: 1, elapsedMs: 1250 }]);
+  assert.equal(ended, 3);
+
   failSetup = true;
   assert.throws(() => play(0, tempo), /setup failed/);
   assert.equal(results.length, 2);

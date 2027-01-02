@@ -11,16 +11,16 @@ const baseRecord = z.object({
   at: z.number().int().nonnegative().max(8.64e15),
   startBpm: z.number().positive().max(240),
   bpm: z.number().positive().max(240),
-  loops: z.number().int().nonnegative(),
-  ms: z.number().int().positive(),
+  loops: z.number().int().nonnegative().safe(),
+  ms: z.number().int().positive().safe(),
   progressive: z.boolean(),
   rating: z.enum(ratings).optional(),
 });
 const changeRecord = baseRecord.extend({
   from: z.string().max(128),
   to: z.string().max(128),
-  fromBar: z.number().int().positive(),
-  toBar: z.number().int().positive(),
+  fromBar: z.number().int().positive().safe(),
+  toBar: z.number().int().positive().safe(),
 });
 const rhythmRecord = baseRecord.extend({
   rhythm: z.object({
@@ -31,6 +31,10 @@ const rhythmRecord = baseRecord.extend({
   }),
 });
 const recordSchema = z.union([rhythmRecord, changeRecord]);
+const trainingRecordSchema = z.union([
+  rhythmRecord.extend({ rhythm: rhythmRecord.shape.rhythm.strict() }).strict(),
+  changeRecord.strict(),
+]);
 export type TrainingRecord = z.infer<typeof recordSchema>;
 export type DrillInfo = Pick<z.infer<typeof changeRecord>, "key" | "from" | "to" | "fromBar" | "toBar">;
 export type RhythmInfo = Pick<z.infer<typeof rhythmRecord>, "key" | "rhythm">;
@@ -47,7 +51,9 @@ export function makeRecord(info: DrillInfo | RhythmInfo, startBpm: number, progr
 }
 
 export const journalKey = (scoreId: string) => "xianjian:training:v1:" + scoreId;
-const limit = 200;
+const JOURNAL_LIMIT = 200;
+export const journalSchema = z.array(trainingRecordSchema).max(JOURNAL_LIMIT)
+  .refine(rows => new Set(rows.map(row => row.id)).size === rows.length);
 
 export function parseRecords(raw: string | null): TrainingRecord[] {
   if (!raw) return [];
@@ -55,7 +61,7 @@ export function parseRecords(raw: string | null): TrainingRecord[] {
     const rows = JSON.parse(raw);
     if (!Array.isArray(rows)) return [];
     const valid = new Map<string, TrainingRecord>();
-    for (const row of rows.slice(0, limit)) {
+    for (const row of rows.slice(0, JOURNAL_LIMIT)) {
       const entry = recordSchema.safeParse(row);
       if (entry.success && !valid.has(entry.data.id)) valid.set(entry.data.id, entry.data);
     }
@@ -67,24 +73,37 @@ export function parseRecords(raw: string | null): TrainingRecord[] {
 const pending = new Map<string, TrainingRecord[]>();
 function mergeRecords(recent: TrainingRecord[], stored: TrainingRecord[]) {
   const ids = new Set(recent.map(r => r.id));
-  return [...recent, ...stored.filter(r => !ids.has(r.id))].sort((a, b) => b.at - a.at).slice(0, limit);
+  return [...recent, ...stored.filter(r => !ids.has(r.id))].sort((a, b) => b.at - a.at).slice(0, JOURNAL_LIMIT);
 }
 
-export function readJournal(scoreId: string) {
+// Saving or backing up must fail closed if the stored JSON is damaged.
+// Read-only displays may still show the valid portion with a warning.
+export function readCompleteJournal(scoreId: string) {
+  const key = journalKey(scoreId);
+  const stored = journalSchema.parse(JSON.parse(localStorage.getItem(key) ?? "[]"));
+  return mergeRecords(pending.get(key) ?? [], stored);
+}
+
+export function readJournal(scoreId: string, onReadError?: (scoreId: string) => void) {
   const key = journalKey(scoreId);
   const unsaved = pending.get(key) ?? [];
+  let raw: string | null = null;
   try {
-    const stored = parseRecords(localStorage.getItem(key));
-    return mergeRecords(unsaved, stored);
-  } catch { return unsaved; }
+    raw = localStorage.getItem(key);
+    return mergeRecords(unsaved, journalSchema.parse(JSON.parse(raw ?? "[]")));
+  } catch {
+    onReadError?.(scoreId);
+    return mergeRecords(unsaved, parseRecords(raw));
+  }
 }
 
 export function saveRecord(scoreId: string, item: TrainingRecord) {
   const key = journalKey(scoreId);
-  const edits = mergeRecords([item], pending.get(key) ?? []);
+  const parsed = trainingRecordSchema.safeParse(item);
+  if (!parsed.success) return false;
+  const edits = mergeRecords([parsed.data], pending.get(key) ?? []);
   try {
-    // A read failure must never turn into a write of a partial history.
-    const records = mergeRecords(edits, parseRecords(localStorage.getItem(key)));
+    const records = mergeRecords([parsed.data], readCompleteJournal(scoreId));
     localStorage.setItem(key, JSON.stringify(records));
     pending.delete(key);
     return true;
@@ -95,8 +114,12 @@ export function saveRecord(scoreId: string, item: TrainingRecord) {
 }
 
 export function clearJournal(scoreId: string) {
-  pending.delete(journalKey(scoreId));
-  try { localStorage.removeItem(journalKey(scoreId)); } catch { /* Storage disabled. */ }
+  const key = journalKey(scoreId);
+  try {
+    localStorage.removeItem(key);
+    pending.delete(key);
+    return true;
+  } catch { return false; }
 }
 
 export function dayStart(now: number) {

@@ -172,6 +172,24 @@ test("浏览器拒绝存储时按谱暂存，恢复后合并写入，清理也�
   assert.deepEqual(readJournal("other"), []);
 });
 
+test("损坏的训练记录可只读查看，写入保留原数据，修复后再合并本窗口暂存", t => {
+  const store = storage(t);
+  const id = "broken", key = journalKey(id), old = record("old", { at: today });
+  for (const raw of ["{", "null", "{}", "", JSON.stringify([old, old]), JSON.stringify([old, null])]) {
+    store.setItem(key, raw);
+    assert.equal(saveRecord(id, record("recent")), false);
+    assert.equal(store.getItem(key), raw);
+    const warnings: string[] = [];
+    const visible = readJournal(id, key => warnings.push(key));
+    assert.equal(visible[0].id, "recent");
+    assert.deepEqual(warnings, [id]);
+    if (raw.startsWith("[")) assert.deepEqual(visible[1], old);
+  }
+  store.setItem(key, JSON.stringify([old]));
+  assert.ok(saveRecord(id, record("last", { at: noon + 1 })));
+  assert.deepEqual(parseRecords(store.getItem(key)).map(row => row.id), ["last", "recent", "old"]);
+});
+
 test("只读失败而写入可用时不覆盖旧记录，恢复后再合并", t => {
   const store = storage(t);
   const { getItem } = store;
